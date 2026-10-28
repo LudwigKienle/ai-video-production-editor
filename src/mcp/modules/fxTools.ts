@@ -6,6 +6,7 @@ import { createFxInstance, getFxDefinition, listFxDefinitions, resolveParams } f
 import { loadOfxDefinitions } from '../../fx/ofx.ts';
 import type { FxDefinition, FxInstance, FxParamValues } from '../../fx/types.ts';
 import { buildBurstFramePrompt, checkBurstFramePrompt, type BurstLighting, type BurstSubjectKind } from '../../services/burstFrame.ts';
+import { BURST_MODELS, buildBurstPromptForModel } from '../../services/burstModels.ts';
 import { findClip, numArg, registerStudioToolModule, str, type StudioToolModule } from '../toolModules.ts';
 
 const summarize = (definition: FxDefinition, withParams: boolean) => ({
@@ -173,18 +174,24 @@ export const FX_TOOL_MODULE: StudioToolModule = {
           lighting: { type: 'string', enum: ['continuous', 'time-of-day'] },
           compact: { type: 'boolean' },
           shots: { type: 'array', items: { type: 'string' }, description: 'Optional custom list of 20 shots.' },
+          modelId: { type: 'string', enum: BURST_MODELS.map((model) => model.id), description: 'Fit the prompt to this start-frame model: its burst length (nearest to 5 s), numbering and prompt limit (MiniMax: 2000 characters).' },
         },
         required: ['continuity', 'style'],
       },
       handler: (args) => {
-        const prompt = buildBurstFramePrompt({
+        const input = {
           continuity: str(args, 'continuity'),
           style: str(args, 'style'),
           subjectKind: args.subjectKind as BurstSubjectKind | undefined,
           lighting: args.lighting as BurstLighting | undefined,
           compact: Boolean(args.compact),
           shots: Array.isArray(args.shots) ? (args.shots as unknown[]).filter((s): s is string => typeof s === 'string') : undefined,
-        });
+        };
+        if (typeof args.modelId === 'string' && args.modelId) {
+          const fitted = buildBurstPromptForModel(args.modelId, input);
+          return { prompt: fitted.prompt, check: checkBurstFramePrompt(fitted.prompt, { maxChars: fitted.params.promptLimit }), durationSeconds: fitted.params.durationSeconds, audio: false, promptFormat: fitted.format, promptLimit: fitted.params.promptLimit ?? null, trimmed: fitted.trimmed };
+        }
+        const prompt = buildBurstFramePrompt(input);
         return { prompt, check: checkBurstFramePrompt(prompt), durationSeconds: 5, audio: false };
       },
     },

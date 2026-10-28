@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import {
   BURST_SHOT_LIBRARY,
   buildBurstFramePrompt,
+  buildSceneBurstAnalysisInstruction,
+  burstShotLines,
   burstShots,
+  fitBurstFramePrompt,
   checkBurstFramePrompt,
   nearestAspectRatio,
   parseBurstAnalysis,
@@ -75,4 +78,50 @@ test('nearest aspect ratio', () => {
   assert.equal(nearestAspectRatio(1080, 1920), '9:16');
   assert.equal(nearestAspectRatio(2560, 1080), '21:9');
   assert.equal(nearestAspectRatio(1360, 768), '16:9');
+});
+
+test('duration other than 5 s changes the stated timing and still passes the check', () => {
+  const prompt = buildBurstFramePrompt({ ...input, durationSeconds: 6 });
+  assert.match(prompt, /Create a 6-second cinematic BURST FRAME/);
+  assert.match(prompt, /20 distinct static shots in 6 seconds, approximately 0\.3 seconds each/);
+  assert.deepEqual(checkBurstFramePrompt(prompt).problems, []);
+  assert.equal(checkBurstFramePrompt(prompt.replace('approximately 0.3 seconds', 'approximately 0.5 seconds')).ok, false, 'inconsistent timing is flagged');
+});
+
+test('minimal format keeps all rules with one-clause shot lines', () => {
+  const minimal = buildBurstFramePrompt({ ...input, format: 'minimal' });
+  const compact = buildBurstFramePrompt({ ...input, format: 'compact' });
+  assert.ok(minimal.length < compact.length);
+  assert.deepEqual(checkBurstFramePrompt(minimal).problems, []);
+  assert.match(minimal, /^\[02\] Three-quarter left, eye level, still, locked frame\.$/m);
+});
+
+test('fitBurstFramePrompt steps down formats, then trims text, never the rules', () => {
+  assert.equal(fitBurstFramePrompt(input).format, 'full');
+  assert.equal(fitBurstFramePrompt(input, 3000).format, 'compact');
+  assert.equal(fitBurstFramePrompt(input, 2500).format, 'minimal');
+  const tight = fitBurstFramePrompt({ continuity: input.continuity.repeat(4), style: input.style.repeat(4) }, 1900);
+  assert.equal(tight.format, 'minimal');
+  assert.equal(tight.trimmed, true);
+  assert.ok(tight.prompt.length <= 1900, String(tight.prompt.length));
+  assert.deepEqual(checkBurstFramePrompt(tight.prompt).problems, []);
+  assert.equal(checkBurstFramePrompt(tight.prompt, { maxChars: 1000 }).ok, false);
+});
+
+test('hash numbering and lead-in are parsed by the checker and burstShotLines', () => {
+  const prompt = buildBurstFramePrompt({ ...input, numbering: 'hash', leadIn: '[Static shot]', format: 'minimal' });
+  assert.match(prompt, /^\[Static shot\]\n/);
+  assert.equal(checkBurstFramePrompt(prompt).ok, true);
+  const lines = burstShotLines(prompt);
+  assert.equal(lines.length, 20);
+  assert.equal(lines[6].number, 7);
+  assert.doesNotMatch(lines[6].text, /locked frame|#07/);
+});
+
+test('scene analysis instruction carries the planned coverage, not story actions', () => {
+  const text = buildSceneBurstAnalysisInstruction({ slugline: 'INT. KITCHEN - NIGHT', text: 'Mara waits at the table.', plannedShots: ['Tight close-up of the subject', 'Over-the-shoulder reverse view inside the visible set'] });
+  assert.match(text, /Slugline: INT\. KITCHEN - NIGHT/);
+  assert.match(text, /2\) Tight close-up of the subject; 3\) Over-the-shoulder/);
+  assert.match(text, /never write story actions/);
+  assert.match(text, /Return strict JSON/);
 });

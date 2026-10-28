@@ -17,6 +17,10 @@ export const BURST_FRAME_SETTINGS = {
 
 export type BurstSubjectKind = 'person' | 'object' | 'animal' | 'landscape' | 'architecture';
 export type BurstLighting = 'continuous' | 'time-of-day';
+/** full: the specification text; compact: shorter rules; minimal: also one-clause shot lines (tight prompt limits, e.g. MiniMax). */
+export type BurstPromptFormat = 'full' | 'compact' | 'minimal';
+/** `[07]` (specification) or `#07` (models that read square brackets as camera commands, e.g. MiniMax/Hailuo). */
+export type BurstNumbering = 'brackets' | 'hash';
 
 export type BurstFrameInput = {
   /** CONTINUITY LOCK body: subject, pose, wardrobe, props, environment layout. */
@@ -27,8 +31,14 @@ export type BurstFrameInput = {
   shots?: string[];
   subjectKind?: BurstSubjectKind;
   lighting?: BurstLighting;
-  /** Shorter wording for models with tight prompt limits. */
+  /** Shorter wording for models with tight prompt limits (same as format: 'compact'). */
   compact?: boolean;
+  format?: BurstPromptFormat;
+  /** Clip length the model will render (5 s by default; a model without 5 s gets the nearest valid length). */
+  durationSeconds?: number;
+  numbering?: BurstNumbering;
+  /** Text placed before everything else, e.g. MiniMax's "[Static shot]" camera command. */
+  leadIn?: string;
 };
 
 const LOCKED = 'still, locked frame';
@@ -103,18 +113,50 @@ export const BURST_SHOT_LIBRARY: Record<'person' | 'object' | 'place', string[]>
   ],
 };
 
+/** Short forms of the library lines for the minimal format (tight prompt limits), same order. */
+export const BURST_SHOT_LIBRARY_SHORT: Record<'person' | 'object' | 'place', string[]> = {
+  person: [
+    'Wide establishing view as the start frame', 'Three-quarter left, eye level', 'Three-quarter right, eye level', 'Face close-up',
+    'Extreme close-up of the eyes', 'Insert of the hands at rest', 'Low floor-level angle looking up', 'High angle looking down',
+    'Rear three-quarter view', 'Side profile in the key light', 'Macro of the wardrobe fabric', 'Medium three-quarter, telephoto',
+    'Medium three-quarter, wider lens', 'Close-up of feet on the floor', 'Close-up of one resting hand', 'Set sharp, subject soft in front',
+    'Framed through a foreground object', 'Medium frontal hero view', 'Medium frontal, wider context', 'Tight frontal portrait',
+  ],
+  object: [
+    'Wide establishing view as the start frame', 'Three-quarter left, eye level', 'Three-quarter right, eye level', 'Close-up of the front face',
+    'Extreme close-up of the finest detail', 'Insert of the main control or joint', 'Low floor-level angle looking up', 'High angle looking down',
+    'Rear three-quarter view', 'Side profile in the key light', 'Macro of the signature material', 'Medium view, telephoto',
+    'Medium view, wider lens', 'Close-up of the base on its surface', 'Close-up of an edge detail', 'Set sharp, object soft in front',
+    'Framed through a foreground object', 'Medium frontal hero view', 'Medium frontal, wider context', 'Tight frontal detail view',
+  ],
+  place: [
+    'Wide establishing view as the start frame', 'Three-quarter left, same height', 'Three-quarter right, same height', 'Main structural feature',
+    'Extreme close-up of a fine detail', 'Insert of a foreground surface', 'Low ground-level angle looking up', 'High angle looking down',
+    'Reverse view along the depth axis', 'Side view along a wall or edge', 'Macro of a material texture', 'Telephoto, compressed depth',
+    'Wider view, more context', 'Close-up of the ground surface', 'Close-up of a material joint', 'Background sharp, foreground soft',
+    'Framed through a foreground element', 'Frontal hero view', 'Frontal view, wider context', 'Tight frontal detail view',
+  ],
+};
+
 const TIME_OF_DAY_ENDING = [
   'Medium frontal view, coherent nighttime lighting',
   'Medium frontal view, coherent warm sunset light entering from the established source direction',
   'Medium frontal view, illuminated only by plausible light from an existing practical or screen in the scene',
 ];
+const TIME_OF_DAY_ENDING_SHORT = ['Medium frontal, night lighting', 'Medium frontal, warm sunset light', 'Medium frontal, practical light only'];
+
+const SHORT_BY_LINE = new Map<string, string>([
+  ...(['person', 'object', 'place'] as const).flatMap((kind) => BURST_SHOT_LIBRARY[kind].map((line, i) => [line, BURST_SHOT_LIBRARY_SHORT[kind][i]] as [string, string])),
+  ...TIME_OF_DAY_ENDING.map((line, i) => [line, TIME_OF_DAY_ENDING_SHORT[i]] as [string, string]),
+]);
 
 const libraryFor = (kind: BurstSubjectKind | undefined) =>
   kind === 'object' ? BURST_SHOT_LIBRARY.object : kind === 'landscape' || kind === 'architecture' ? BURST_SHOT_LIBRARY.place : BURST_SHOT_LIBRARY.person;
 
-const stripLock = (line: string) =>
+/** Removes numbering ("[07]", "#07", "07.") and the trailing still lock. */
+export const stripLock = (line: string) =>
   line
-    .replace(/^\s*\[?\d{1,2}\]?[.)]?\s*/, '')
+    .replace(/^\s*(?:\[\d{1,2}\]|#\d{1,2}|\d{1,2}[.)])\s*/, '')
     .replace(/,?\s*still,\s*locked frame\.?\s*$/i, '')
     .trim()
     .replace(/[.,;]+$/, '');
@@ -128,30 +170,81 @@ export function burstShots(input: Pick<BurstFrameInput, 'shots' | 'subjectKind' 
   return base;
 }
 
+/** Seconds per shot for a clip length, e.g. 5 → "0.25", 6 → "0.3". */
+export const burstSecondsPerShot = (durationSeconds: number = BURST_FRAME_SETTINGS.durationSeconds) =>
+  String(Number((durationSeconds / BURST_FRAME_SETTINGS.shotCount).toFixed(3)));
+
+const formatSeconds = (value: number) => String(Number(value.toFixed(2)));
+
+const TRAILING_STOPWORDS = /\s+(?:the|a|an|of|and|with|from|to|in|on|at|by|for|its|their|into|against|source|image's)$/i;
+
+/** Short version of a shot line for the minimal format (library lines have curated short forms). */
+export function shortBurstShot(line: string, maxChars = 36): string {
+  const text = stripLock(line);
+  const known = SHORT_BY_LINE.get(text);
+  if (known) return known;
+  const firstClause = text.split(/,\s+|;\s+|:\s+/)[0];
+  let base = firstClause.length >= 12 ? firstClause : text;
+  if (base.length > maxChars) {
+    const cut = base.slice(0, maxChars + 1);
+    const space = cut.lastIndexOf(' ');
+    base = space > 12 ? cut.slice(0, space) : cut.slice(0, maxChars);
+  }
+  let previous = '';
+  while (previous !== base) {
+    previous = base;
+    base = base.replace(/[\s,;:.-]+$/, '').replace(TRAILING_STOPWORDS, '');
+  }
+  return base;
+}
+
 export function buildBurstFramePrompt(input: BurstFrameInput): string {
-  const shots = burstShots(input);
-  const num = (i: number) => String(i + 1).padStart(2, '0');
+  const format: BurstPromptFormat = input.format ?? (input.compact ? 'compact' : 'full');
+  const durationSeconds = input.durationSeconds && input.durationSeconds > 0 ? input.durationSeconds : BURST_FRAME_SETTINGS.durationSeconds;
+  const seconds = formatSeconds(durationSeconds);
+  const perShot = burstSecondsPerShot(durationSeconds);
+  const timing = `20 distinct static shots in ${seconds} seconds, approximately ${perShot} seconds each`;
+  const shots = burstShots(input).map((shot) => (format === 'minimal' ? shortBurstShot(shot) : shot));
+  const num = (i: number) => {
+    const n = String(i + 1).padStart(2, '0');
+    return input.numbering === 'hash' ? `#${n}` : `[${n}]`;
+  };
   const lightingRule =
     input.lighting === 'time-of-day'
       ? 'only camera angle, focal distance, focus plane, and the lighting changes in shots 18–20 may change'
       : 'only camera angle, focal distance, and focus plane may change; one continuous light state throughout';
   const continuity = input.continuity.trim() || 'the subject, pose, wardrobe, props, and environment layout of the start frame';
-  const style = input.style.trim() || 'Naturalistic light and texture exactly as in the start frame, photorealistic.';
+  const style = input.style.trim() || (format === 'minimal' ? '' : 'Naturalistic light and texture exactly as in the start frame, photorealistic.');
+  const leadIn = input.leadIn?.trim();
+  const withLeadIn = (lines: string[]) => (leadIn ? [leadIn, ...lines] : lines);
+  const shotLines = shots.map((shot, i) => `${num(i)} ${shot}, ${LOCKED}.`);
 
-  if (input.compact) {
-    return [
-      'Create a 5-second BURST FRAME sequence from the start frame.',
-      `CONTINUITY LOCK: keep exactly ${continuity}. Same subject, set, light direction, palette, texture, and aspect ratio; add, remove, or move nothing.`,
-      `STYLE: ${style}`,
-      'RULES: 20 distinct static shots in 5 seconds, approximately 0.25 seconds each; instantaneous hard cuts; no transition frames. No continuous camera move, orbit, zoom, pan, tilt, or dolly. No subject motion, lip movement, blinking, pose interpolation, or cloth motion. No morphing, cross-dissolves, double exposure, or blended viewpoints.',
+  if (format === 'minimal') {
+    return withLeadIn([
+      `Create a ${seconds}-second BURST FRAME sequence from the start frame.`,
+      `CONTINUITY LOCK: exactly ${continuity}; same subject, set, light, palette; nothing added, removed, or moved.`,
+      ...(style ? [`STYLE: ${style}`] : []),
+      `RULES: ${timing}; instantaneous hard cuts; no transition frames. No continuous camera move, orbit, zoom, pan, tilt, or dolly. No subject motion, lip movement, blinking, pose interpolation, or cloth motion. No morphing, cross-dissolves, double exposure, or blended viewpoints.`,
       'SHOTS:',
-      ...shots.map((shot, i) => `[${num(i)}] ${shot}, ${LOCKED}.`),
-      `Same subject, same set, same moment; ${lightingRule}.`,
-    ].join('\n');
+      ...shotLines,
+      'Same moment; only camera position and framing change.',
+    ]).join('\n');
   }
 
-  return [
-    'Create a 5-second cinematic BURST FRAME sequence from the supplied start frame.',
+  if (format === 'compact') {
+    return withLeadIn([
+      `Create a ${seconds}-second BURST FRAME sequence from the start frame.`,
+      `CONTINUITY LOCK: keep exactly ${continuity}. Same subject, set, light direction, palette, texture, and aspect ratio; add, remove, or move nothing.`,
+      `STYLE: ${style}`,
+      `RULES: ${timing}; instantaneous hard cuts; no transition frames. No continuous camera move, orbit, zoom, pan, tilt, or dolly. No subject motion, lip movement, blinking, pose interpolation, or cloth motion. No morphing, cross-dissolves, double exposure, or blended viewpoints.`,
+      'SHOTS:',
+      ...shotLines,
+      `Same subject, same set, same moment; ${lightingRule}.`,
+    ]).join('\n');
+  }
+
+  return withLeadIn([
+    `Create a ${seconds}-second cinematic BURST FRAME sequence from the supplied start frame.`,
     '',
     'CONTINUITY LOCK',
     `Preserve exactly the same ${continuity}. Preserve the exact spatial relationships, materials, light direction, color palette, texture detail, and aspect ratio of the source image. This is one unchanged subject in one coherent location, photographed from different camera positions. Do not add, remove, redesign, or relocate anything.`,
@@ -160,28 +253,94 @@ export function buildBurstFramePrompt(input: BurstFrameInput): string {
     style,
     '',
     'EDITING AND MOTION RULES',
-    '20 distinct static shots in 5 seconds, approximately 0.25 seconds each. Instantaneous hard cuts; no transition frames. Each numbered item is a separate locked camera setup, not a waypoint in a camera move. No continuous camera move, orbit, zoom, pan, tilt, or dolly. No subject motion, lip movement, blinking, pose interpolation, cloth motion, or environmental motion. No morphing, cross-dissolves, double exposure, blended viewpoints, duplicated anatomy, or identity drift.',
+    `${timing}. Instantaneous hard cuts; no transition frames. Each numbered item is a separate locked camera setup, not a waypoint in a camera move. No continuous camera move, orbit, zoom, pan, tilt, or dolly. No subject motion, lip movement, blinking, pose interpolation, cloth motion, or environmental motion. No morphing, cross-dissolves, double exposure, blended viewpoints, duplicated anatomy, or identity drift.`,
     '',
     'SHOT SEQUENCE',
-    ...shots.map((shot, i) => `[${num(i)}] ${shot}, ${LOCKED}.`),
+    ...shotLines,
     '',
     'FINAL DIRECTIVE',
     `Render exactly 20 readable, sharply separated viewpoints. Same subject, same set, same moment; ${lightingRule}. Every shot is still, locked frame.`,
-  ].join('\n');
+  ]).join('\n');
+}
+
+export type BurstFit = {
+  prompt: string;
+  format: BurstPromptFormat;
+  /** Continuity/style text had to be shortened to fit. */
+  trimmed: boolean;
+  fits: boolean;
+  length: number;
+  maxChars?: number;
+};
+
+const trimWords = (text: string, maxChars: number) => {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 0) return '';
+  const cut = text.slice(0, maxChars + 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > maxChars * 0.6 ? cut.slice(0, space) : cut.slice(0, maxChars)).replace(/[\s,;:.-]+$/, '');
+};
+
+/**
+ * Fits the prompt into a model's character limit without dropping a rule:
+ * full → compact → minimal (one-clause shots), then shortens style and
+ * continuity text. The hard-cut and still-lock rules and all 20 numbered
+ * lines always stay.
+ */
+export function fitBurstFramePrompt(input: BurstFrameInput, maxChars?: number): BurstFit {
+  const preferred: BurstPromptFormat = input.format ?? (input.compact ? 'compact' : 'full');
+  const order: BurstPromptFormat[] = preferred === 'minimal' ? ['minimal'] : preferred === 'compact' ? ['compact', 'minimal'] : ['full', 'compact', 'minimal'];
+  const result = (prompt: string, format: BurstPromptFormat, trimmed: boolean): BurstFit => ({
+    prompt, format, trimmed, fits: !maxChars || prompt.length <= maxChars, length: prompt.length, maxChars,
+  });
+  if (!maxChars) return result(buildBurstFramePrompt({ ...input, format: preferred }), preferred, false);
+  for (const format of order) {
+    const prompt = buildBurstFramePrompt({ ...input, format });
+    if (prompt.length <= maxChars) return result(prompt, format, false);
+  }
+  let style = input.style.trim();
+  let continuity = input.continuity.trim();
+  let prompt = buildBurstFramePrompt({ ...input, format: 'minimal', style, continuity });
+  const over = () => prompt.length - maxChars;
+  if (over() > 0 && style) {
+    style = trimWords(style, Math.max(0, style.length - over()));
+    if (style.length < 25) style = '';
+    prompt = buildBurstFramePrompt({ ...input, format: 'minimal', style, continuity });
+  }
+  if (over() > 0 && continuity) {
+    continuity = trimWords(continuity, Math.max(40, continuity.length - over()));
+    prompt = buildBurstFramePrompt({ ...input, format: 'minimal', style, continuity });
+  }
+  return result(prompt, 'minimal', true);
 }
 
 export type BurstCheck = { ok: boolean; problems: string[] };
 
 /** Quality check from the specification (works on edited prompts too). */
-export function checkBurstFramePrompt(prompt: string): BurstCheck {
+const SHOT_LINE = /^\s*(?:\[(\d{2})\]|#(\d{2}))/;
+
+/** Numbered shot lines ([01] or #01) of a burst prompt, without number and lock. */
+export function burstShotLines(prompt: string): Array<{ number: number; text: string; line: string }> {
+  return prompt.split('\n').flatMap((line) => {
+    const match = SHOT_LINE.exec(line);
+    if (!match) return [];
+    return [{ number: Number(match[1] ?? match[2]), text: stripLock(line.replace(SHOT_LINE, '')), line: line.trim() }];
+  });
+}
+
+/** Quality check from the specification (works on edited prompts too). */
+export function checkBurstFramePrompt(prompt: string, options: { maxChars?: number } = {}): BurstCheck {
   const problems: string[] = [];
-  const shotLines = prompt.split('\n').filter((line) => /^\s*\[\d{2}\]/.test(line));
-  const numbers = shotLines.map((line) => Number(line.trim().slice(1, 3)));
+  const shotLines = prompt.split('\n').filter((line) => SHOT_LINE.test(line));
+  const numbers = shotLines.map((line) => {
+    const match = SHOT_LINE.exec(line);
+    return Number(match?.[1] ?? match?.[2]);
+  });
   if (shotLines.length !== 20 || numbers.some((n, i) => n !== i + 1)) problems.push(`Es müssen genau 20 nummerierte Shots [01]–[20] sein (gefunden: ${shotLines.length}).`);
   const missingLock = shotLines.filter((line) => !/still, locked frame/i.test(line)).length;
   if (missingLock) problems.push(`${missingLock} Shot-Zeile(n) ohne „still, locked frame“.`);
   const required: Array<[RegExp, string]> = [
-    [/20 distinct static shots in 5 seconds, approximately 0\.25 seconds each/i, '20 distinct static shots … 0.25 seconds each'],
+    [/20 distinct static shots in \d+(?:\.\d+)? seconds, approximately \d+(?:\.\d+)? seconds each/i, '20 distinct static shots … seconds each'],
     [/instantaneous hard cuts; no transition frames/i, 'instantaneous hard cuts; no transition frames'],
     [/no continuous camera move, orbit, zoom, pan, tilt, or dolly/i, 'no continuous camera move …'],
     [/no subject motion, lip movement, blinking, pose interpolation,? (or )?cloth motion/i, 'no subject motion … cloth motion'],
@@ -189,8 +348,11 @@ export function checkBurstFramePrompt(prompt: string): BurstCheck {
     [/continuity lock/i, 'CONTINUITY LOCK'],
   ];
   for (const [pattern, label] of required) if (!pattern.test(prompt)) problems.push(`Pflichtregel fehlt: ${label}`);
+  const timing = /20 distinct static shots in (\d+(?:\.\d+)?) seconds, approximately (\d+(?:\.\d+)?) seconds each/i.exec(prompt);
+  if (timing && Math.abs(Number(timing[1]) / 20 - Number(timing[2])) > 0.02) problems.push(`Taktung passt nicht: ${timing[1]} s / 20 ≠ ${timing[2]} s.`);
   const actionWords = shotLines.filter((line) => /\b(turns?|walks?|moves?|raises?|smiles?|speaks?|looks? up|nods?)\b/i.test(line));
   if (actionWords.length) problems.push(`${actionWords.length} Shot(s) beschreiben eine Handlung über Zeit.`);
+  if (options.maxChars && prompt.length > options.maxChars) problems.push(`Prompt ist ${prompt.length} Zeichen lang, das Modell erlaubt ${options.maxChars}.`);
   return { ok: problems.length === 0, problems };
 }
 
@@ -204,6 +366,35 @@ Return strict JSON, no markdown:
   "aspectRatio": "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9",
   "shots": ["20 camera setups adapted to this subject and environment, each one atomic, each changes one main camera or framing variable, left/right from the camera's viewpoint, close-ups only on visible features, no subject action, no numbering"]
 }`;
+
+export type BurstSceneContext = {
+  slugline?: string;
+  /** Script text or summary of the scene (trimmed). */
+  text?: string;
+  /** The scene's planned coverage in screen order, framing only (see sceneCoverageLines). */
+  plannedShots?: string[];
+};
+
+/**
+ * Vision instruction for filling a storyboard scene: the 20 setups follow the
+ * scene's planned coverage first, then add what a scene usually needs
+ * (establishing, mediums, close-ups, reverses, inserts). Still one frozen moment.
+ */
+export function buildSceneBurstAnalysisInstruction(scene: BurstSceneContext): string {
+  const text = (scene.text || '').replace(/\s+/g, ' ').trim().slice(0, 1400);
+  const planned = (scene.plannedShots || []).filter(Boolean).slice(0, 19);
+  return [
+    BURST_ANALYSIS_INSTRUCTION,
+    '',
+    'SCENE CONTEXT (only to choose camera coverage; never write story actions into a shot):',
+    scene.slugline ? `Slugline: ${scene.slugline}` : '',
+    text ? `Scene: ${text}` : '',
+    planned.length
+      ? `Shot [01] is the view matching the start frame. Shots [02]–[${String(planned.length + 1).padStart(2, '0')}] cover the planned storyboard shots in this order (camera framing and angle only): ${planned.map((line, i) => `${i + 2}) ${line}`).join('; ')}.`
+      : 'Shot [01] is the view matching the start frame.',
+    'Fill the remaining shots with the coverage the scene still needs: an establishing/wide view, medium shots, close-ups of every visible character or key subject, reverse or over-the-shoulder angles that stay inside the visible set, and inserts of visible props. Keep exactly 20 shots.',
+  ].filter(Boolean).join('\n');
+}
 
 export type BurstAnalysis = {
   subjectKind?: BurstSubjectKind;

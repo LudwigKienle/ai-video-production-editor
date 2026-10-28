@@ -16,6 +16,7 @@ import {
   type BurstLighting,
   type BurstSubjectKind,
 } from '../services/burstFrame';
+import { buildBurstPromptForModel, getBurstModel, nearestBurstDuration } from '../services/burstModels';
 import { fileToBase64, getBase64FromUrl } from '../utils/helpers';
 
 type Props = {
@@ -24,9 +25,13 @@ type Props = {
   prompt: string;
   aspectOptions: string[];
   modelLabel?: string;
+  /** Selected model: MiniMax and other models with limits get their length, numbering and prompt limit. */
+  modelId?: string;
+  /** Clip lengths the selected model accepts (nearest to 5 s is used). */
+  durationOptions?: number[];
   modelSupportsImage: boolean;
   analysisReady: boolean;
-  onApply: (result: { prompt: string; aspectRatio?: string }) => void;
+  onApply: (result: { prompt: string; aspectRatio?: string; durationSeconds: number }) => void;
   onPickImageModel: () => void;
 };
 
@@ -46,7 +51,7 @@ const imageSize = (src: string) =>
     img.src = src;
   });
 
-const BurstFramePanel: React.FC<Props> = ({ startImage, prompt, aspectOptions, modelLabel, modelSupportsImage, analysisReady, onApply, onPickImageModel }) => {
+const BurstFramePanel: React.FC<Props> = ({ startImage, prompt, aspectOptions, modelLabel, modelId, durationOptions, modelSupportsImage, analysisReady, onApply, onPickImageModel }) => {
   const [continuity, setContinuity] = useState('');
   const [style, setStyle] = useState('');
   const [subjectKind, setSubjectKind] = useState<BurstSubjectKind>('person');
@@ -58,7 +63,10 @@ const BurstFramePanel: React.FC<Props> = ({ startImage, prompt, aspectOptions, m
   const [message, setMessage] = useState<string | null>(null);
 
   const hasStart = Boolean(startImage.file || startImage.url);
-  const check = useMemo(() => checkBurstFramePrompt(prompt), [prompt]);
+  const profile = getBurstModel(modelId);
+  const durationSeconds = profile ? nearestBurstDuration(profile.durations) : durationOptions?.length ? nearestBurstDuration(durationOptions) : BURST_FRAME_SETTINGS.durationSeconds;
+  const promptLimit = profile?.promptLimit;
+  const check = useMemo(() => checkBurstFramePrompt(prompt, { maxChars: promptLimit }), [prompt, promptLimit]);
   const looksLikeBurst = /BURST FRAME/i.test(prompt);
   const preview = useMemo(() => burstShots({ shots: shots ?? undefined, subjectKind, lighting }), [shots, subjectKind, lighting]);
 
@@ -92,11 +100,18 @@ const BurstFramePanel: React.FC<Props> = ({ startImage, prompt, aspectOptions, m
   };
 
   const apply = () => {
+    const base = { continuity, style, shots: shots ?? undefined, subjectKind, lighting, compact };
+    const fitted = profile ? buildBurstPromptForModel(profile.id, base, { aspectRatio: aspect }) : null;
     onApply({
-      prompt: buildBurstFramePrompt({ continuity, style, shots: shots ?? undefined, subjectKind, lighting, compact }),
+      prompt: fitted ? fitted.prompt : buildBurstFramePrompt({ ...base, durationSeconds }),
       aspectRatio: aspect,
+      durationSeconds,
     });
-    setMessage(`Prompt übernommen: ${BURST_FRAME_SETTINGS.durationSeconds} s, ${BURST_FRAME_SETTINGS.shotCount} Shots, Audio aus${aspect ? `, ${aspect}` : ''}.`);
+    const notes = [
+      fitted?.format && fitted.format !== 'full' ? `Fassung „${fitted.format}“ für ${profile!.label} (≤ ${promptLimit} Zeichen)` : '',
+      fitted?.trimmed ? 'Kontinuität/Stil gekürzt' : '',
+    ].filter(Boolean);
+    setMessage(`Prompt übernommen: ${durationSeconds} s, ${BURST_FRAME_SETTINGS.shotCount} Shots, Audio aus${aspect ? `, ${aspect}` : ''}.${notes.length ? ` ${notes.join('; ')}.` : ''}`);
   };
 
   return (
@@ -109,6 +124,14 @@ const BurstFramePanel: React.FC<Props> = ({ startImage, prompt, aspectOptions, m
         </p>
       </div>
 
+      {profile?.family === 'minimax' && (
+        <p className="text-xs text-gray-400" data-automation-id="burst-frame.minimax">
+          MiniMax: Prompt höchstens {promptLimit} Zeichen – die Shot-Liste wird automatisch gekürzt (Nummern als #01, Kamera-Befehl [Static shot]); harte Schnitte und „still, locked frame“ bleiben.
+        </p>
+      )}
+      {durationSeconds !== BURST_FRAME_SETTINGS.durationSeconds && (
+        <p className="text-xs text-amber-300">{modelLabel || 'Dieses Modell'} kann keine 5 s: der Burst läuft {durationSeconds} s ({Number((durationSeconds / 20).toFixed(3)).toLocaleString('de-DE')} s pro Shot).</p>
+      )}
       {!hasStart && <p className="text-xs text-amber-300">Wähle unten bei „Start Frame“ ein Startbild (Upload oder Bibliothek).</p>}
       {!modelSupportsImage && (
         <p className="text-xs text-amber-300">

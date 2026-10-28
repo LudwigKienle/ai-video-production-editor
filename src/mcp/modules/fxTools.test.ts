@@ -73,3 +73,18 @@ test('burst frame prompt via MCP', async () => {
     mcp.dispose();
   }
 });
+
+test('burst frame prompt fitted to a MiniMax model via MCP', async () => {
+  const { ctx } = createTestContext();
+  const mcp = await createMcpHarness(ctx);
+  try {
+    const result = await mcp.call('burst_frame_build_prompt', { continuity: 'a red vintage camera on a wooden desk '.repeat(12), style: 'Soft daylight from the left. '.repeat(8), subjectKind: 'object', modelId: 'hailuo-2.3-fal' });
+    assert.equal((result.check as { ok: boolean }).ok, true);
+    assert.equal(result.durationSeconds, 6);
+    assert.equal(result.promptLimit, 2000);
+    assert.ok(String(result.prompt).length <= 2000);
+    assert.match(String(result.prompt), /^#20 .*still, locked frame\.$/m);
+  } finally {
+    mcp.dispose();
+  }
+});
