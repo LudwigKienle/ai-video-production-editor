@@ -53,6 +53,7 @@ export type ProjectExtraKey = keyof ProjectExtras;
 /** Keys App.tsx must route to a React setter when `setExtra` is called. */
 export const WRITABLE_PROJECT_EXTRAS: ProjectExtraKey[] = [
   'storyBible',
+  'shotPrompts',
   'reviewData',
   'namingTemplates',
   'sceneMap',

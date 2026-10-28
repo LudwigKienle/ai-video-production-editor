@@ -116,6 +116,8 @@ import ProjectWorldbuildingPanel from '../components/ProjectWorldbuildingPanel';
 import { buildExtraAssetPrompt } from '../data/extraAssetTypes';
 import SceneWallWorkspace from './SceneWallWorkspace';
 import { buildSceneWallFromProjectContext, type SceneWallContextEntry, parseSluglinesFromScript } from '../data/sceneWallTypes';
+import BurstScenePanel from '../components/BurstScenePanel';
+import { listBurstScenes } from '../services/burstStoryboard';
 import { isGeminiEmbedding2Configured, reviewGeminiContinuityForRenderedShots, suggestGeminiContextForShot, suggestGeminiFilmingContextForShot } from '../services/geminiEmbeddingService';
 
 type ProjectSyncStatus = {
@@ -4121,6 +4123,8 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
     });
     const lastAppliedRequestedPhaseRef = useRef<ProductionPhase | null>(null);
     const [storyboardFocusShot, setStoryboardFocusShot] = useState<number | null>(null);
+    /** Scene whose "Fill scene with Burst Frame" panel is open. */
+    const [burstSceneNumber, setBurstSceneNumber] = useState<number | null>(null);
     const [hubSceneNumber, setHubSceneNumber] = useState<number | null>(() => (typeof storedUiPrefs.selectedSceneNumber === 'number' ? storedUiPrefs.selectedSceneNumber : null));
     const [styleRefsOpen, setStyleRefsOpen] = useState(false);
     const [filmingFocusShot, setFilmingFocusShot] = useState<number | null>(null);
@@ -4391,6 +4395,7 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
     }, [activePhase, activeShotActivity, onActivityChange]);
 
     const scriptSceneBlocks = useMemo(() => splitScriptIntoSceneBlocks(storyBible.script || ''), [storyBible.script]);
+    const burstScenes = useMemo(() => listBurstScenes(shotPrompts, scriptSceneBlocks).filter((scene) => scene.shotCount > 0), [shotPrompts, scriptSceneBlocks]);
     const detectedScriptSceneCount = scriptSceneBlocks.length;
     const directorSceneSelectionEnabled = detectedScriptSceneCount > 1;
     const directorSceneScope = useMemo(() => {
@@ -17679,6 +17684,21 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
                         {/* Storyboard Phase */}
                         {activePhase === 'storyboard' && (
                             <div className="space-y-6">
+                                {burstSceneNumber !== null && (
+                                    <BurstScenePanel
+                                        sceneNumber={burstSceneNumber}
+                                        scenes={burstScenes}
+                                        onChangeScene={setBurstSceneNumber}
+                                        sceneText={scriptSceneBlocks.find((block) => block.sceneNumber === burstSceneNumber)?.text}
+                                        shotPrompts={shotPrompts}
+                                        setShotPrompts={setShotPrompts}
+                                        references={references}
+                                        addMedia={(items) => setMediaItems((prev) => [...prev, ...items.filter((item) => !prev.some((entry) => entry.id === item.id))])}
+                                        analysisReady={apiKeyReady}
+                                        formatShotLabel={formatShotLabel}
+                                        onClose={() => setBurstSceneNumber(null)}
+                                    />
+                                )}
                                 <div className="phase-bar phase-bar--stack">
                                     <div className="phase-bar__row">
 <div className="phase-bar__title">
@@ -17711,6 +17731,16 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
                                                 className="app-button app-primary"
                                             >
                                                 <MagicWandIcon className="w-5 h-5" /> {effectiveSceneNumber !== null ? `Generate scene ${effectiveSceneNumber}` : 'Generate All Shots'}
+                                            </button>
+                                        )}
+                                        {shotPrompts.length > 0 && canGenerateStoryboard && burstScenes.length > 0 && (
+                                            <button
+                                                onClick={() => setBurstSceneNumber(effectiveSceneNumber !== null && burstScenes.some((scene) => scene.sceneNumber === effectiveSceneNumber) ? effectiveSceneNumber : burstScenes[0].sceneNumber)}
+                                                className="app-button app-secondary"
+                                                title="One frame of the scene becomes 20 continuity-locked stills (hard cuts); you pick which fill the scene's shots"
+                                                data-automation-id="storyboard.burst-frame"
+                                            >
+                                                <FilmIcon className="w-5 h-5" /> {effectiveSceneNumber !== null ? `Fill scene ${effectiveSceneNumber} with Burst Frame` : 'Fill scene with Burst Frame'}
                                             </button>
                                         )}
                                         {canRunDirector && allowedPhaseIds.includes('director') && (() => {
