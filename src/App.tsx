@@ -102,6 +102,8 @@ import ImageGenerationWorkspace from './workspaces/ImageGenerationWorkspace';
 import VideoGenerationWorkspace from './workspaces/VideoGenerationWorkspace';
 import NodeWorkspace from './workspaces/NodeWorkspace';
 import SetDesignWorkspace from './workspaces/SetDesignWorkspace';
+import PrevisWorkspace from './workspaces/PrevisWorkspace';
+import type { PrevisState } from './previs/types.ts';
 import SceneMapWorkspace from './workspaces/SceneMapWorkspace';
 import WorldGenerationWorkspace from './workspaces/WorldGenerationWorkspace';
 import UpscaleWorkspace from './workspaces/UpscaleWorkspace';
@@ -1019,6 +1021,7 @@ function App() {
     const [designCanvasState, setDesignCanvasState] = useState<DesignCanvasState | null>(null);
     const [setDesignState, setSetDesignState] = useState<SetDesignState | null>(null);
     const [sceneMapState, setSceneMapState] = useState<SceneMapState | null>(null);
+    const [previsState, setPrevisState] = useState<PrevisState | null>(null);
     const [sceneWallState, setSceneWallState] = useState<SceneWallState | null>(null);
     const [worldGenState, setWorldGenState] = useState<WorldGenerationState | null>(null);
     const [analysisVideoFile, setAnalysisVideoFile] = useState<File | null>(null);
@@ -3110,6 +3113,7 @@ function App() {
             setDesignCanvasState(project.designCanvas ? normalizeDesignState(project.designCanvas) : null);
             setSetDesignState(project.setDesign || null);
             setSceneMapState(project.sceneMap || null);
+            setPrevisState(project.previs || null);
             setSceneWallState(project.sceneWall ? normalizeSceneWallState(project.sceneWall) : null);
             setWorldGenState(project.worldGen || null);
             setVideoGenSeed(null);
@@ -3165,6 +3169,7 @@ function App() {
             setNodeGraph(null);
             setSetDesignState(null);
             setSceneMapState(null);
+            setPrevisState(null);
             setSceneWallState(null);
             setWorldGenState(null);
             setVideoGenSeed(null);
@@ -3347,6 +3352,7 @@ function App() {
                     designCanvas: designCanvasState,
                     setDesign: setDesignState,
                     sceneMap: sceneMapState,
+                    previs: previsState,
                     sceneWall: sceneWallState,
                     worldGen: worldGenState,
                     reviewData,
@@ -3428,6 +3434,7 @@ function App() {
         setDesignCanvasState(null);
         setSetDesignState(null);
         setSceneMapState(null);
+        setPrevisState(null);
         setSceneWallState(null);
         setWorldGenState(null);
         setVideoGenSeed(null);
@@ -3464,6 +3471,7 @@ function App() {
                     designCanvas: designCanvasState,
                     setDesign: setDesignState,
                     sceneMap: sceneMapState,
+                    previs: previsState,
                     sceneWall: sceneWallState,
                     worldGen: worldGenState,
                     reviewData,
@@ -3527,6 +3535,7 @@ function App() {
         designCanvasState,
         setDesignState,
         sceneMapState,
+        previsState,
         sceneWallState,
         worldGenState,
         projectName,
@@ -3586,6 +3595,7 @@ function App() {
         designCanvasState,
         setDesignState,
         sceneMapState,
+        previsState,
         sceneWallState,
         worldGenState,
         autosaveSettings.enabled,
@@ -8974,6 +8984,16 @@ function App() {
                     currentProjectName={projectName || storyBible.title}
                     currentProjectPath={projectPath}
                     onApplySnapshotToShot={handleApplySetDesignSnapshotToShot}
+                />
+            );
+            case 'PREVIS': return (
+                <PrevisWorkspace
+                    previs={previsState}
+                    onChange={setPrevisState}
+                    shotPrompts={shotPrompts}
+                    references={references}
+                    setShotPrompts={setShotPrompts}
+                    onAddMedia={(item) => setMediaItems((prev) => [...prev, item])}
                 />
             );
             case 'SCENE_MAP': return (
