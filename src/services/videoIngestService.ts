@@ -59,3 +59,36 @@ export const prepareDesktopVideoForEditing = async (file: File) => {
         durationSeconds: typeof result.durationSeconds === 'number' ? result.durationSeconds : null,
     };
 };
+
+/** Local file path for a file:// URL, or null for any other URL. */
+export const fileUrlToLocalPath = (url: string | null | undefined): string | null => {
+    if (!url || !/^file:\/\//i.test(url)) return null;
+    try {
+        const pathname = decodeURIComponent(new URL(url).pathname);
+        return /^\/[a-zA-Z]:\//.test(pathname) ? pathname.slice(1) : pathname;
+    } catch {
+        return null;
+    }
+};
+
+/** True when a local video (by name) should get an editing proxy because Chromium can't decode it reliably (ProRes .mov, MXF, …). */
+export const shouldProxyLocalVideoPath = (filePath: string | null | undefined) => {
+    if (!filePath || !window.electron?.project?.prepareVideoForEditing) return false;
+    return PROXY_PREFERRED_VIDEO_EXTENSIONS.has(getFileExtension(filePath));
+};
+
+/**
+ * Path/URL imports (Media page, MCP media_import, library) skip the File-based drag-drop path,
+ * so they never got a proxy: ProRes .mov clips then stay black in the viewer and only the
+ * lowest (H.264) track was visible. Proxy them the same way.
+ */
+export const prepareLocalVideoUrlForEditing = async (url: string, fileName?: string) => {
+    const filePath = fileUrlToLocalPath(url);
+    if (!filePath || !shouldProxyLocalVideoPath(filePath)) return null;
+    const result = await window.electron!.project!.prepareVideoForEditing!({ filePath, fileName });
+    return {
+        previewUrl: result.proxyUrl || result.sourceUrl,
+        sourceUrl: result.sourceUrl,
+        durationSeconds: typeof result.durationSeconds === 'number' ? result.durationSeconds : null,
+    };
+};

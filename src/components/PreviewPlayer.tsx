@@ -342,6 +342,13 @@ const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>(({
         mediaItems.forEach(item => map.set(item.id, item));
         mediaMapRef.current = map;
         mediaItems.forEach(item => {
+            // A media item whose url changed (e.g. a proxy replaced the original ProRes file)
+            // needs a fresh element, otherwise the viewer keeps the old, undecodable source.
+            const existing = mediaElementsRef.current.get(item.id) as (HTMLElement & { dataset: DOMStringMap }) | undefined;
+            if (existing && existing.dataset?.sourceUrl !== undefined && existing.dataset.sourceUrl !== item.url) {
+                if (existing instanceof HTMLMediaElement) { existing.pause(); existing.removeAttribute('src'); existing.load(); }
+                mediaElementsRef.current.delete(item.id);
+            }
             if (!mediaElementsRef.current.has(item.id)) {
                 if (item.type === 'video') {
                     const vid = document.createElement('video');
@@ -355,6 +362,7 @@ const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>(({
                     vid.addEventListener('loadeddata', onVideoReady);
                     vid.addEventListener('canplay', onVideoReady);
                     vid.addEventListener('seeked', onVideoReady);
+                    vid.dataset.sourceUrl = item.url;
                     mediaElementsRef.current.set(item.id, vid);
                 } else if (item.type === 'image') {
                     const img = new Image();
@@ -362,11 +370,13 @@ const PreviewPlayer = forwardRef<PreviewPlayerHandle, PreviewPlayerProps>(({
                     img.crossOrigin = "anonymous";
                     img.onload = () => requestRedraw();
                     img.onerror = () => requestRedraw();
+                    img.dataset.sourceUrl = item.url;
                     mediaElementsRef.current.set(item.id, img);
                 } else if (item.type === 'audio') {
                     const aud = new Audio(item.url);
                     aud.crossOrigin = "anonymous";
                     aud.addEventListener('canplay', () => requestRedraw());
+                    aud.dataset.sourceUrl = item.url;
                     mediaElementsRef.current.set(item.id, aud);
                 }
             }

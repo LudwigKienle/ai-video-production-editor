@@ -337,6 +337,8 @@ const sanitizeFileStem = (value) => String(value || 'video')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'video';
 
+const pixelFormatHasAlpha = (pixelFormat) => /^(yuva|rgba|bgra|argb|abgr|gbrap|ya\d)/i.test(String(pixelFormat || ''));
+
 const prepareVideoProxy = async ({ sourcePath, cacheRoot, fileName, maxWidth = 1280, crf = 23, preset = 'veryfast' }) => {
     if (!sourcePath || !fs.existsSync(sourcePath)) {
         throw new Error('Source video file is missing.');
@@ -352,8 +354,31 @@ const prepareVideoProxy = async ({ sourcePath, cacheRoot, fileName, maxWidth = 1
         .slice(0, 12);
 
     const stem = sanitizeFileStem(fileName || path.basename(sourcePath));
-    const proxyPath = path.join(cacheRoot, `${stem}-${cacheKey}.mp4`);
     const sourceInfo = await inspectVideoStream(sourcePath);
+    // Sources with an alpha channel (e.g. ProRes 4444 titles) need a proxy that keeps it,
+    // otherwise an overlay track turns into an opaque frame. Chromium plays VP9 alpha in WebM.
+    const hasAlpha = pixelFormatHasAlpha(sourceInfo?.pixelFormat);
+    const proxyPath = path.join(cacheRoot, `${stem}-${cacheKey}${hasAlpha ? '-alpha.webm' : '.mp4'}`);
+    const scaleFilter = `scale=min(${Math.max(640, Number(maxWidth) || 1280)}\\,iw):-2`;
+
+    if (hasAlpha && !fs.existsSync(proxyPath)) {
+        await execFileAsync(ffmpegBinaryPath, [
+            '-hide_banner', '-y',
+            '-i', sourcePath,
+            '-map', '0:v:0', '-map', '0:a?',
+            '-vf', `${scaleFilter},format=yuva420p`,
+            '-c:v', 'libvpx-vp9',
+            '-pix_fmt', 'yuva420p',
+            '-auto-alt-ref', '0',
+            '-b:v', '0',
+            '-crf', '30',
+            '-deadline', 'realtime',
+            '-cpu-used', '8',
+            '-row-mt', '1',
+            '-c:a', 'libopus', '-b:a', '160k',
+            proxyPath,
+        ]);
+    }
 
     if (!fs.existsSync(proxyPath)) {
         await execFileAsync(ffmpegBinaryPath, [
