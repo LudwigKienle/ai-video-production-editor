@@ -64,6 +64,9 @@ import type { RelightSettings } from '../utils/relight';
 import { LibraryAsset, useLibraryAssets } from '../hooks/useLibraryAssets';
 import { useLivePage } from '../mcp/livePage';
 import { LensSelection } from '../components/LensSelection';
+import { ImageModelPicker } from './imageGen/ImageModelPicker';
+import { ReferenceTray, type ReferencePickSource } from './imageGen/ReferenceTray';
+import { findImageEditVariant, formatAspectRatio, resolveSupportedAspectRatio } from './imageGen/imageGenModelUtils';
 import { CAMERA_PRESETS, LENS_PRESETS } from '../data/cameraData';
 import { estimateGenerationCost, formatUnitSummary, formatUsd } from '../utils/generationPricing';
 import { formatSmartModelEta, routeSmartModel, type SmartModelCandidate, type SmartModelRoute } from '../utils/smartModelRouter';
@@ -260,7 +263,8 @@ export type AspectRatioOption = (typeof ASPECT_RATIOS)[number];
 const MODEL_ASPECT_RATIOS: Record<ImageModelId, AspectRatioOption[]> = {
   auto: ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'gemini-flash': [...IMAGEN_ASPECT_RATIOS],
-  'gemini-pro': [...ASPECT_RATIOS],
+  // Gemini API image ratios: 1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9 (+ extreme 1:4/4:1/1:8/8:1) — no 2:1 or 2.35/2.39.
+  'gemini-pro': ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
   imagen: [...IMAGEN_ASPECT_RATIOS],
   'grok-image': ['4:3'],
   'gen4-turbo': [...ASPECT_RATIOS],
@@ -806,7 +810,11 @@ type ContextReferenceImage = {
   id: string;
   file?: File;
   url: string;
+  name?: string;
 };
+
+/** Most reference images any model takes; used while the current model takes none. */
+const MAX_REFERENCE_SLOTS = Math.max(...Object.values(MODEL_REFERENCE_LIMITS));
 
 type GenerationHistoryEntry = {
   id: string;
@@ -832,6 +840,9 @@ type GenerationJob = {
   status: 'queued' | 'running' | 'done' | 'error';
   prompt: string;
   modelLabel?: string;
+  aspectRatio?: string;
+  /** Provider error text when status is 'error'. */
+  error?: string;
 };
 
 type ComfyPatchMap = {
@@ -1033,20 +1044,6 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
   const [comfyIsLoading, setComfyIsLoading] = useState(false);
   const comfyAutoStartRef = useRef(false);
 
-  // Model Dropdown State
-  const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
-  const modelDropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (modelDropdownRef.current && !modelDropdownRef.current.contains(event.target as Node)) {
-        setIsModelDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
   const characterReferences = useMemo(
     () => references.filter((item) => item.type === 'character' && item.imageUrl),
     [references]
@@ -1087,8 +1084,11 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     () => LENS_PRESETS.find((preset) => preset.id === lensPresetId),
     [lensPresetId]
   );
-  const effectiveAspectRatio = lensPreset?.aspectRatioOverride || aspectRatio;
-  const availableAspectRatios = MODEL_ASPECT_RATIOS[modelId] || ASPECT_RATIOS;
+  const requestedAspectRatio = lensPreset?.aspectRatioOverride || aspectRatio;
+  const availableAspectRatios: readonly AspectRatioOption[] = MODEL_ASPECT_RATIOS[modelId] || ASPECT_RATIOS;
+  // The model's own ratio closest to what was asked for (e.g. 2.39:1 → 16:9 on Seedream).
+  const effectiveAspectRatio = resolveSupportedAspectRatio(requestedAspectRatio, availableAspectRatios);
+  const aspectRatioFallback = effectiveAspectRatio !== requestedAspectRatio;
   const lensAspectHint = lensPreset?.aspectRatioHint ? lensPreset.aspectRatioHint.trim() : '';
   const cameraLensPrompt = useMemo(() => {
     return [
@@ -1220,6 +1220,22 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     return `Based on ${formatUnitSummary(generationCostEstimate.units, generationCostEstimate.unitLabel)}.`;
   }, [generationCostEstimate, imageSize, modelId]);
 
+  const isLocalModel = (id: ImageModelId) => id === 'comfyui' || LOCAL_IMAGE_MODEL_IDS.has(id);
+  const generationCostLabel = isLocalModel(modelId)
+    ? 'Local — free'
+    : generationCostEstimate
+      ? billingMode === 'byok'
+        ? `~${formatUsd(generationCostEstimate.providerUsd)} per image`
+        : `${generationCostEstimate.credits} credits per image`
+      : 'Price unknown';
+  const modelPriceHint = (id: string) => {
+    if (isLocalModel(id as ImageModelId)) return 'free';
+    const pricing = IMAGE_MODEL_PRICING[id as ImageModelId];
+    if (!pricing) return null;
+    const estimate = estimateGenerationCost({ rates: costRates, provider: pricing.provider, kind: pricing.kind, model: pricing.model, units: 1 });
+    if (!estimate) return null;
+    return billingMode === 'byok' ? `~${formatUsd(estimate.providerUsd)}` : `${estimate.credits} cr`;
+  };
   const normalizeComfyUrl = (value: string) => value.trim().replace(/\/+$/, '');
   const normalizeAdapterName = (value: string, fallback: string) =>
     (value || fallback)
@@ -1562,12 +1578,6 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     }
   }, [comfyFavorites]);
 
-  useEffect(() => {
-    if (!availableAspectRatios.includes(aspectRatio)) {
-      setAspectRatio(availableAspectRatios[0]);
-    }
-  }, [availableAspectRatios, aspectRatio]);
-
   // removed togglePreset
 
   useEffect(() => {
@@ -1586,7 +1596,7 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
 
   useEffect(() => {
     return () => {
-      contextRef.current.forEach((item) => URL.revokeObjectURL(item.url));
+      contextRef.current.forEach((item) => { if (item.file) URL.revokeObjectURL(item.url); });
     };
   }, []);
 
@@ -1642,31 +1652,79 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     setMoodboard([]);
   };
 
+  const selectedModelOption = MODEL_OPTIONS.find((option) => option.id === modelId);
+  const selectedModelLabel = selectedModelOption?.label ?? modelId;
+  const editVariantId = findImageEditVariant(modelId, MODEL_REFERENCE_LIMITS) as ImageModelId | null;
+  const editVariantOption = editVariantId ? MODEL_OPTIONS.find((option) => option.id === editVariantId) : undefined;
+
+  const handleModelChange = (id: ImageModelId) => {
+    setModelId(id);
+    setAppliedSmartRoute(null);
+  };
+
+  const switchToEditVariant = () => {
+    if (!editVariantId) return null;
+    handleModelChange(editVariantId);
+    setStatus(`Switched to ${editVariantOption?.label ?? editVariantId}: ${selectedModelLabel} ignores reference images.`);
+    return editVariantId;
+  };
+
+  /**
+   * Adds reference images. A text-to-image model that ignores references
+   * switches to its edit variant (Seedream 5.5 → Seedream 5.5 Edit); other
+   * models keep the images (shown as unused) until a reference model is picked.
+   */
+  const appendContextReferences = (entries: ContextReferenceImage[]): ContextReferenceImage[] => {
+    if (entries.length === 0) return [];
+    const targetModel = !supportsReferences && editVariantId ? (switchToEditVariant() ?? modelId) : modelId;
+    const limit = MODEL_REFERENCE_LIMITS[targetModel] || 0;
+    const capacity = limit > 0 ? limit : MAX_REFERENCE_SLOTS;
+    const remaining = capacity - contextRef.current.length;
+    const accepted = entries.slice(0, Math.max(0, remaining));
+    entries.slice(accepted.length).forEach((entry) => { if (entry.file) URL.revokeObjectURL(entry.url); });
+    if (accepted.length === 0) {
+      setStatus(`${MODEL_OPTIONS.find((option) => option.id === targetModel)?.label ?? targetModel} takes at most ${capacity} reference images.`);
+      return [];
+    }
+    contextRef.current = [...contextRef.current, ...accepted];
+    setContextReferences((prev) => [...prev, ...accepted.filter((entry) => !prev.some((item) => item.id === entry.id))]);
+    if (accepted.length < entries.length) {
+      setStatus(`Added ${accepted.length} of ${entries.length} images: the limit is ${capacity}.`);
+    } else if (limit === 0) {
+      setStatus(`${MODEL_OPTIONS.find((option) => option.id === targetModel)?.label ?? targetModel} ignores reference images. Pick a model marked “refs” to use them.`);
+    }
+    return accepted;
+  };
+
+  const handleContextFiles = (files: File[]) => {
+    appendContextReferences(files.map((file, index) => ({
+      id: `ctx-${Date.now()}-${index}`,
+      file,
+      url: URL.createObjectURL(file),
+      name: file.name,
+    })));
+  };
+
   const handleContextUpload = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    if (!supportsReferences) {
-      setStatus('This model does not accept reference images.');
-      return;
+    if (files && files.length > 0) handleContextFiles(Array.from(files));
+  };
+
+  const addReferenceFromPicker = (url: string, name: string) => {
+    appendContextReferences([{ id: `ref-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, url, name }]);
+  };
+
+  const insertCharacter = (char: (typeof references)[number]) => {
+    const tag = normalizeCharacterTag(char.name);
+    setPrompt((prev) => (prev.includes(tag) ? prev : `${prev} ${tag}`.trim()));
+    if (char.imageUrl && !contextRef.current.some((ref) => ref.url === char.imageUrl)) {
+      appendContextReferences([{ id: `char-${char.id}`, url: char.imageUrl, name: char.name }]);
     }
-    const remaining = referenceLimit - contextReferences.length;
-    if (remaining <= 0) {
-      setStatus(`Only ${referenceLimit} reference images are supported for this model.`);
-      return;
-    }
-    const additions: ContextReferenceImage[] = Array.from(files)
-      .slice(0, remaining)
-      .map((file, index) => ({
-        id: `ctx-${Date.now()}-${index}`,
-        file,
-        url: URL.createObjectURL(file),
-      }));
-    setContextReferences((prev) => [...prev, ...additions]);
   };
 
   const handleContextRemove = (id: string) => {
     setContextReferences((prev) => {
       const target = prev.find((item) => item.id === id);
-      if (target) {
+      if (target?.file) {
         URL.revokeObjectURL(target.url);
       }
       return prev.filter((item) => item.id !== id);
@@ -1674,7 +1732,7 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
   };
 
   const handleContextClear = () => {
-    contextReferences.forEach((item) => URL.revokeObjectURL(item.url));
+    contextReferences.forEach((item) => { if (item.file) URL.revokeObjectURL(item.url); });
     setContextReferences([]);
   };
 
@@ -1687,17 +1745,9 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
 
   const addLibraryReference = async (asset: LibraryAsset) => {
     if (!asset.url) return;
-    if (!supportsReferences) {
-      setStatus('This model does not accept reference images.');
-      return;
-    }
-    if (contextReferences.length >= referenceLimit) {
-      setStatus(`Only ${referenceLimit} reference images are supported for this model.`);
-      return;
-    }
     const file = await fileFromUrl(asset.url, asset.name || 'reference');
     const url = URL.createObjectURL(file);
-    setContextReferences((prev) => [...prev, { id: `ctx-lib-${Date.now()}`, file, url }]);
+    appendContextReferences([{ id: `ctx-lib-${Date.now()}`, file, url, name: asset.name }]);
   };
 
   const addLibraryMoodboard = async (asset: LibraryAsset) => {
@@ -2300,7 +2350,7 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
       const baseImage = await getBase64FromUrl(relightSourceUrl);
       const modelLabel = relightModel === 'gemini' ? 'Gemini 3 Pro' : 'Replicate Relight';
       const item = relightModel === 'gemini'
-        ? await relightImageWithGemini3Pro(relightPrompt, baseImage, effectiveAspectRatio, imageSize)
+        ? await relightImageWithGemini3Pro(relightPrompt, baseImage, resolveSupportedAspectRatio(requestedAspectRatio, MODEL_ASPECT_RATIOS['gemini-pro']), imageSize)
         : await relightImageWithReplicate(relightPrompt, baseImage, { aspectRatio: effectiveAspectRatio });
       const itemWithMeta = { ...item, generatedBy: `Relight (${modelLabel})`, prompt: relightPrompt };
       onAddGeneratedMedia(itemWithMeta);
@@ -2379,7 +2429,6 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
       setImageSize(route.selected.recommendedImageSize);
     }
     setAppliedSmartRoute(route);
-    setIsModelDropdownOpen(false);
     setStatus(`Smart router selected ${route.selected.label}. ${route.reason}`);
   };
 
@@ -2407,7 +2456,7 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     }
     const jobId = `job-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     setActiveJobs((prev) => [
-      { id: jobId, status: 'queued', prompt: finalPrompt, modelLabel: MODEL_OPTIONS.find((o) => o.id === modelId)?.label },
+      { id: jobId, status: 'queued', prompt: finalPrompt, modelLabel: MODEL_OPTIONS.find((o) => o.id === modelId)?.label, aspectRatio: effectiveAspectRatio },
       ...prev,
     ]);
     setStatus('Generating image...');
@@ -2991,11 +3040,13 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
       const referenceLimitNote = referenceOverflow
         ? ` Only the first ${referenceLimit} reference images were used.`
         : '';
-      setStatus(`Image generated and added to your project.${aspectNote}${referenceNote}${referenceLimitNote}`);
+      const fallbackNote = aspectRatioFallback ? ` ${selectedModelLabel} does not support ${formatAspectRatio(requestedAspectRatio)}; rendered ${formatAspectRatio(effectiveAspectRatio)}.` : '';
+      setStatus(`Image generated and added to your project.${fallbackNote}${aspectNote}${referenceNote}${referenceLimitNote}`);
       setActiveJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, status: 'done' } : job)));
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Image generation failed.');
-      setActiveJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, status: 'error' } : job)));
+      const message = error instanceof Error ? error.message : String(error || 'Image generation failed.');
+      setStatus(message);
+      setActiveJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, status: 'error', error: message } : job)));
     }
   };
 
@@ -3112,6 +3163,32 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     });
   }, [libraryAssets, librarySearch]);
 
+  /** Images that can be picked as references: media bin, cast/locations/props, other projects. */
+  const referencePickSources = useMemo<ReferencePickSource[]>(() => {
+    const seen = new Set<string>();
+    const out: ReferencePickSource[] = [];
+    const push = (source: ReferencePickSource) => {
+      if (!source.url || seen.has(source.url)) return;
+      seen.add(source.url);
+      out.push(source);
+    };
+    [...mediaItems].reverse().forEach((item) => {
+      if (item.type !== 'image') return;
+      const url = item.imageVersions?.[item.selectedVersionIndex ?? -1] || item.url;
+      push({ id: `media-${item.id}`, url, name: item.name || 'image', group: 'Media bin' });
+    });
+    characterReferences.forEach((ref) => push({ id: `cast-${ref.id}`, url: ref.imageUrl!, name: ref.name, group: 'Characters' }));
+    references.forEach((ref) => {
+      if (ref.type === 'character' || !ref.imageUrl) return;
+      push({ id: `ref-${ref.id}`, url: ref.imageUrl, name: ref.name, group: 'Locations & props' });
+    });
+    libraryAssets.forEach((asset) => {
+      if (asset.kind !== 'image' || !asset.url || asset.origin === 'current') return;
+      push({ id: `lib-${asset.id}`, url: asset.url, name: asset.name, group: 'Other projects' });
+    });
+    return out;
+  }, [mediaItems, characterReferences, references, libraryAssets]);
+
 
   // MCP (image_gen_* tools): settings and buttons of this page as live commands.
   const str = 'string' as const;
@@ -3124,15 +3201,28 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     return entry;
   };
   const addReferenceFromUrl = async (target: 'reference' | 'moodboard', url: string, name: string) => {
-    if (target === 'reference') {
-      if (!supportsReferences) throw new Error('This model does not accept reference images.');
-      if (contextRef.current.length >= referenceLimit) throw new Error(`Only ${referenceLimit} reference images are supported for this model.`);
-    }
+    if (!url) throw new Error('Pass url, imagePath or mediaId.');
     const file = await fileFromUrl(url, name || target);
-    const entry = { id: `${target === 'reference' ? 'ctx' : 'mood'}-mcp-${Date.now()}`, file, url: URL.createObjectURL(file) };
-    if (target === 'reference') setContextReferences((prev) => [...prev, entry]);
-    else setMoodboard((prev) => [...prev, entry]);
-    return { id: entry.id };
+    const entry = { id: `${target === 'reference' ? 'ctx' : 'mood'}-mcp-${Date.now()}`, file, url: URL.createObjectURL(file), name: name || undefined };
+    if (target === 'moodboard') {
+      setMoodboard((prev) => [...prev, entry]);
+      return { id: entry.id };
+    }
+    const switchedTo = !supportsReferences && editVariantId ? editVariantId : null;
+    const accepted = appendContextReferences([entry]);
+    if (accepted.length === 0) throw new Error(`Reference limit reached (${referenceLimit || MAX_REFERENCE_SLOTS}).`);
+    const usedModel = switchedTo ?? modelId;
+    return {
+      id: entry.id,
+      modelId: usedModel,
+      ...(switchedTo ? { switchedModel: `${modelId} → ${switchedTo} (the text-to-image model ignores references)` } : {}),
+      ...((MODEL_REFERENCE_LIMITS[usedModel] || 0) === 0 ? { warning: `${usedModel} ignores reference images; pick a model with a reference limit.` } : {}),
+    };
+  };
+  const mediaUrlById = (mediaId: unknown) => {
+    const item = mediaItems.find((entry) => entry.id === mediaId);
+    if (!item) throw new Error(`Media item ${String(mediaId)} not found.`);
+    return { url: item.imageVersions?.[item.selectedVersionIndex ?? -1] || item.url, name: item.name };
   };
   useLivePage('image_gen', {
     settings: {
@@ -3201,12 +3291,18 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     info: () => ({
       status,
       finalPrompt,
+      model: { id: modelId, label: selectedModelLabel, editVariant: editVariantId },
+      requestedAspectRatio,
       effectiveAspectRatio,
+      aspectRatioNote: aspectRatioFallback ? `${selectedModelLabel} does not support ${requestedAspectRatio}; it renders ${effectiveAspectRatio}.` : null,
+      supportedAspectRatios: availableAspectRatios,
       referenceLimit,
+      referencesUsed: activeReferences.length,
+      costLabel: generationCostLabel,
       supportsSize,
       supportsLora,
       costEstimate: generationCostEstimate,
-      references: contextReferences.map(({ id, url }) => ({ id, url: url.startsWith('blob:') ? 'local file' : url })),
+      references: contextReferences.map(({ id, url, name }, index) => ({ id, name, url: url.startsWith('blob:') || url.startsWith('data:') ? 'local file' : url, used: supportsReferences && index < referenceLimit })),
       moodboard: moodboard.map(({ id }) => ({ id })),
       activeJobs,
       latestResults: latestResults.map(({ id, name, url, prompt: itemPrompt, generatedBy }) => ({ id, name, url, prompt: itemPrompt, generatedBy })),
@@ -3235,7 +3331,18 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
     actions: {
       generate: () => handleGenerate(),
       apply_smart_route: (args) => handleApplySmartRoute(typeof args.goal === 'string' ? args.goal : undefined),
-      add_reference: (args) => addReferenceFromUrl('reference', String(args.url ?? args.imagePath ?? ''), String(args.name ?? '')),
+      add_reference: (args) => {
+        if (args.mediaId) {
+          const media = mediaUrlById(args.mediaId);
+          return addReferenceFromUrl('reference', media.url, String(args.name ?? media.name ?? ''));
+        }
+        return addReferenceFromUrl('reference', String(args.url ?? args.imagePath ?? ''), String(args.name ?? ''));
+      },
+      switch_to_edit_variant: () => {
+        const switched = switchToEditVariant();
+        if (!switched) throw new Error(`${modelId} has no edit variant (or already takes references).`);
+        return { modelId: switched };
+      },
       remove_reference: (args) => handleContextRemove(String(args.id ?? '')),
       clear_references: () => handleContextClear(),
       add_moodboard_image: (args) => addReferenceFromUrl('moodboard', String(args.url ?? args.imagePath ?? ''), String(args.name ?? '')),
@@ -3291,37 +3398,34 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
   return (
     <div className="studio-workspace p-6 h-full overflow-auto">
       <div className="max-w-6xl mx-auto space-y-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            className={`app-button ${activeTab === 'generate' ? 'workspace-tab--active' : ''}`}
-            onClick={() => setActiveTab('generate')}
-          >
-            Generate
-          </button>
-          <button
-            className={`app-button ${activeTab === 'moodboard' ? 'workspace-tab--active' : ''}`}
-            onClick={() => setActiveTab('moodboard')}
-          >
-            Moodboard
-          </button>
-          <button
-            className={`app-button ${activeTab === 'relight' ? 'workspace-tab--active' : ''}`}
-            onClick={() => setActiveTab('relight')}
-          >
-            Relight
-          </button>
-          <button
-            className={`app-button ${activeTab === 'photoreal' ? 'workspace-tab--active' : ''}`}
-            onClick={() => setActiveTab('photoreal')}
-          >
-            Photoreal Check
-          </button>
-          <button
-            className={`app-button ${activeTab === 'director' ? 'workspace-tab--active' : ''}`}
-            onClick={() => setActiveTab('director')}
-          >
-            Director Mode 🎬
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2" data-automation-id="image-gen.tabs">
+          <div className="flex items-center gap-1 rounded-xl border border-white/8 bg-black/20 p-1">
+            {([['generate', 'Generate'], ['moodboard', 'Moodboard']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`app-button text-sm ${activeTab === id ? 'workspace-tab--active' : 'app-tertiary'}`}
+                onClick={() => setActiveTab(id)}
+                data-automation-id={`image-gen.tab.${id}`}
+              >
+                {label}{id === 'moodboard' && moodboard.length > 0 ? ` (${moodboard.length})` : ''}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-400" data-automation-id="image-gen.more-tools">
+            <span className="mr-1 text-[10px] uppercase tracking-[0.14em] text-gray-500">More tools</span>
+            {([['relight', 'Relight'], ['photoreal', 'Photoreal check'], ['director', 'Director']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`rounded-full border px-2.5 py-1 transition-colors ${activeTab === id ? 'border-indigo-400/60 bg-indigo-500/10 text-indigo-200' : 'border-white/10 hover:border-white/25 hover:text-gray-200'}`}
+                onClick={() => setActiveTab(id)}
+                data-automation-id={`image-gen.tab.${id}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
@@ -3417,71 +3521,193 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
               <section className="app-panel p-6 space-y-5">
                 {activeTab === 'generate' ? (
                   <>
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <h2 className="text-2xl font-bold">Create Images</h2>
-                        <p className="text-gray-400">Describe the shot, optionally add a reference, then create a new image.</p>
-                      </div>
-                      <SparklesIcon className="w-8 h-8 text-indigo-300" />
-                    </div>
-
-                    <div className="rounded-2xl border border-gray-700/80 bg-gray-950/50 p-4">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-gray-400">
-                        <span>Quick Flow</span>
-                        <span className="text-gray-600">1. Describe</span>
-                        <span className="text-gray-600">2. Add references</span>
-                        <span className="text-gray-600">3. Create</span>
-                      </div>
-                      <p className="mt-2 text-sm text-gray-300">
-                        {isBeginnerMode
-                          ? 'Fastest setup: write what you want, keep the suggested engine, and press Create Image.'
-                          : 'Start simple. Use the advanced section only when you need tighter control over look, framing, or references.'}
-                      </p>
-                    </div>
-
                     {apiKeyReady === false && !isComfyUi && (
                       <div className="app-panel p-3 text-sm text-amber-200 border border-amber-400/40 bg-amber-400/10">
                         Add your API keys in Settings before creating images.
                       </div>
                     )}
 
-                    <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.9fr)]">
-                      <div className="app-card p-5 space-y-4">
-                        <div>
-                          <div className="text-xs uppercase tracking-[0.12em] text-gray-500">Main Idea</div>
-                          <p className="mt-1 text-sm text-gray-400">
-                            Start with the image itself. The controls below should help the first result look right without extra setup.
-                          </p>
+                    <div className="space-y-5" data-automation-id="image-gen.main-flow">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs uppercase tracking-[0.12em] text-gray-400">1 · Model</label>
+                          {appliedSmartRoute && (
+                            <span className="text-[11px] text-indigo-200">Picked by Smart Router</span>
+                          )}
                         </div>
-                        <div>
-                          <label className="text-xs uppercase tracking-[0.12em] text-gray-500">What Should The Image Show?</label>
-                          <textarea
-                            value={prompt}
-                            onChange={(event) => setPrompt(event.target.value)}
-                            placeholder="Describe the scene, subject, mood, and setting..."
-                            className="app-textarea mt-2 h-32"
-                          />
-                          <PromptPreview modelId={modelId} modelLabel={MODEL_OPTIONS.find((option) => option.id === modelId)?.label} prompt={finalPrompt} kind="image" aspectRatio={effectiveAspectRatio} negatives={negativePrompt.trim() ? [negativePrompt.trim()] : undefined} />
-                        </div>
-                        <div>
-                          <label className="text-xs uppercase tracking-[0.12em] text-gray-500">What Should It Avoid?</label>
+                        <ImageModelPicker
+                          options={MODEL_OPTIONS}
+                          value={modelId}
+                          onChange={handleModelChange}
+                          referenceLimits={MODEL_REFERENCE_LIMITS}
+                          referenceCount={contextReferences.length}
+                          priceHint={modelPriceHint}
+                        />
+                        {selectedModelOption?.goodFor && (
+                          <p className="text-[11px] leading-snug text-gray-500" data-automation-id="image-gen.model-description">{selectedModelOption.goodFor}</p>
+                        )}
+                        {isComfyUi && (
+                          <p className="text-[11px] text-indigo-200">ComfyUI server, checkpoint and sampler: open “More options” below.</p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs uppercase tracking-[0.12em] text-gray-400" htmlFor="image-gen-prompt">2 · Prompt</label>
+                        <textarea
+                          id="image-gen-prompt"
+                          value={prompt}
+                          onChange={(event) => setPrompt(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                              event.preventDefault();
+                              void handleGenerate();
+                            }
+                          }}
+                          placeholder="Describe the image: subject, action, setting, light, mood… (⌘↵ to create)"
+                          className="app-textarea h-28"
+                          data-automation-id="image-gen.prompt"
+                        />
+                        {characterReferences.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5" data-automation-id="image-gen.characters">
+                            <span className="text-[10px] uppercase tracking-[0.14em] text-gray-500">Characters</span>
+                            {characterReferences.map((char) => (
+                              <button
+                                key={char.id}
+                                type="button"
+                                className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/20 py-0.5 pl-0.5 pr-2 text-[11px] text-gray-300 hover:border-indigo-400/50"
+                                title={`Insert ${normalizeCharacterTag(char.name)} and use the character image as reference`}
+                                onClick={() => insertCharacter(char)}
+                                data-automation-id={`image-gen.character.${char.id}`}
+                              >
+                                {char.imageUrl && <img src={char.imageUrl} alt="" className="h-5 w-5 rounded-full object-cover" />}
+                                {normalizeCharacterTag(char.name)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <details className="group/neg">
+                          <summary className="cursor-pointer select-none text-[11px] text-gray-500 hover:text-gray-300" data-automation-id="image-gen.negative-prompt.toggle">
+                            Avoid (negative prompt){negativePrompt.trim() ? ` · ${negativePrompt.trim().slice(0, 60)}` : ''}
+                          </summary>
                           <textarea
                             value={negativePrompt}
                             onChange={(event) => setNegativePrompt(event.target.value)}
-                            placeholder="Optional: unwanted styles, artifacts, or details to avoid..."
-                            className="app-textarea mt-2 h-20"
+                            placeholder="Optional: unwanted styles, artifacts or details…"
+                            className="app-textarea mt-2 h-16"
+                            data-automation-id="image-gen.negative-prompt"
                           />
-                        </div>
+                        </details>
+                        <PromptPreview modelId={modelId} modelLabel={selectedModelLabel} prompt={finalPrompt} kind="image" aspectRatio={effectiveAspectRatio} negatives={negativePrompt.trim() ? [negativePrompt.trim()] : undefined} />
                       </div>
 
-                      <div className="app-card p-5 space-y-4">
-                        <div>
-                          <div className="text-xs uppercase tracking-[0.12em] text-gray-500">Quick Setup</div>
-                          <p className="mt-1 text-sm text-gray-400">
-                            Choose the engine and output format. Fine-tuning lives below in the advanced section.
-                          </p>
+                      <div className="space-y-1.5">
+                        <label className="text-xs uppercase tracking-[0.12em] text-gray-400">3 · References</label>
+                        <ReferenceTray
+                          references={contextReferences}
+                          limit={referenceLimit}
+                          modelLabel={selectedModelLabel}
+                          onAddFiles={handleContextFiles}
+                          onAddUrl={addReferenceFromPicker}
+                          onRemove={handleContextRemove}
+                          onClear={handleContextClear}
+                          pickSources={referencePickSources}
+                          editVariant={editVariantOption && contextReferences.length > 0 ? { label: editVariantOption.label, onSwitch: switchToEditVariant } : null}
+                          hint={isComfyUi
+                            ? 'The first reference is used as the init image.'
+                            : modelId === 'firered'
+                              ? 'FireRed needs at least one reference or moodboard image.'
+                              : undefined}
+                          moodboardCount={moodboard.length}
+                          onOpenMoodboard={() => setActiveTab('moodboard')}
+                        />
+                      </div>
+
+                      <div className="space-y-2" data-automation-id="image-gen.format">
+                        <label className="text-xs uppercase tracking-[0.12em] text-gray-400">4 · Format</label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ASPECT_RATIOS.map((ratio) => {
+                            const supported = availableAspectRatios.includes(ratio);
+                            const active = aspectRatio === ratio;
+                            return (
+                              <button
+                                key={ratio}
+                                type="button"
+                                onClick={() => setAspectRatio(ratio)}
+                                className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${active
+                                  ? supported ? 'border-indigo-400 bg-indigo-500/15 text-indigo-100' : 'border-amber-400/70 bg-amber-400/10 text-amber-100'
+                                  : supported ? 'border-white/10 text-gray-300 hover:border-white/30' : 'border-white/5 text-gray-600 hover:text-gray-400'}`}
+                                title={supported ? undefined : `${selectedModelLabel} cannot render ${formatAspectRatio(ratio)}; it would use ${formatAspectRatio(resolveSupportedAspectRatio(ratio, availableAspectRatios))}.`}
+                                data-automation-id={`image-gen.aspect.${ratio.replace(':', 'x')}`}
+                              >
+                                {formatAspectRatio(ratio)}
+                              </button>
+                            );
+                          })}
                         </div>
-                        <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/8 p-3 space-y-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="mr-1 text-[10px] uppercase tracking-[0.14em] text-gray-500">Size</span>
+                          {IMAGE_SIZES.map((size) => (
+                            <button
+                              key={size}
+                              type="button"
+                              disabled={!supportsSize}
+                              onClick={() => setImageSize(size)}
+                              className={`rounded-lg border px-2.5 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${imageSize === size ? 'border-indigo-400 bg-indigo-500/15 text-indigo-100' : 'border-white/10 text-gray-300 hover:border-white/30'}`}
+                              data-automation-id={`image-gen.size.${size}`}
+                            >
+                              {size}
+                            </button>
+                          ))}
+                          {!supportsSize && <span className="text-[11px] text-gray-500">fixed by this model</span>}
+                        </div>
+                        <p
+                          className={`text-[11px] ${aspectRatioFallback ? 'text-amber-300' : 'text-gray-500'}`}
+                          data-automation-id="image-gen.aspect.effective"
+                        >
+                          {aspectRatioFallback
+                            ? `${selectedModelLabel} cannot render ${formatAspectRatio(requestedAspectRatio)} — it will use ${formatAspectRatio(effectiveAspectRatio)}. Crop afterwards or pick a model that supports it.`
+                            : `Output: ${formatAspectRatio(effectiveAspectRatio)}${supportsSize ? ` · ${imageSize}` : ''}`}
+                          {lensPreset?.aspectRatioOverride ? ` (framing preset sets ${formatAspectRatio(lensPreset.aspectRatioOverride)})` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="sticky bottom-0 z-10 -mx-6 border-t border-white/6 bg-[rgb(var(--app-bg-rgb)/0.92)] px-6 py-4 backdrop-blur-xl" data-automation-id="image-gen.generate-bar">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          onClick={() => void handleGenerate()}
+                          disabled={!readyForGeneration}
+                          className="app-button app-primary px-6 disabled:opacity-50 disabled:cursor-not-allowed"
+                          data-automation-id="image-gen.generate"
+                        >
+                          {activeJobs.length > 0 ? `Create Image (${activeJobs.length} running)` : 'Create Image'}
+                        </button>
+                        <div className="flex items-center gap-2 text-sm text-gray-200" title={generationCostDetail} data-automation-id="image-gen.cost">
+                          <span className="font-medium">{generationCostLabel}</span>
+                          {currentModelEta && <span className="text-xs text-gray-500">· ETA {currentModelEta}</span>}
+                          {billingMode === 'byok' && <span className="px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300 text-[10px]">BYOK</span>}
+                        </div>
+                        <span className="ml-auto text-[11px] text-gray-500" data-automation-id="image-gen.summary">
+                          {selectedModelLabel} · {formatAspectRatio(effectiveAspectRatio)}{supportsSize ? ` · ${imageSize}` : ''}
+                          {supportsReferences ? ` · ${activeReferences.length} ref${activeReferences.length === 1 ? '' : 's'}` : ''}
+                        </span>
+                      </div>
+                      {status && (
+                        <div className="mt-2 text-xs text-gray-300" data-automation-id="image-gen.status">{status}</div>
+                      )}
+                    </div>
+
+                    {/* ─── Advanced Visual Settings (collapsible) ─── */}
+                    <details className="group">
+                      <summary className="cursor-pointer flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-gray-400 hover:text-gray-200 transition-colors select-none py-2">
+                        <svg className="w-3 h-3 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+                        <span className="whitespace-nowrap" data-automation-id="image-gen.more-options">More options</span>
+                        <span className="min-w-0 truncate text-[10px] text-gray-600 normal-case tracking-normal">
+                          Smart router, look notes, camera &amp; lens, style, lighting, LoRA, ComfyUI
+                        </span>
+                      </summary>
+                      <div className="mt-3 space-y-5 animate-in fade-in slide-in-from-top-2 duration-300">
+                        <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/8 p-3 space-y-3" data-automation-id="image-gen.smart-router">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="text-xs uppercase tracking-[0.12em] text-indigo-200">Smart Model Router</div>
                             {smartRoutePreview && (
@@ -3551,163 +3777,16 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
                             </div>
                           )}
                         </div>
-                        <div ref={modelDropdownRef} className="relative z-10 w-full">
-                        <label className="text-xs uppercase tracking-[0.12em] text-gray-500">Creative Engine</label>
-                        <div
-                          className="app-input mt-1 cursor-pointer flex items-center justify-between hover:border-indigo-500/50"
-                          onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                        >
-                          <div className="flex items-center gap-3">
-                            {MODEL_OPTIONS.find(o => o.id === modelId)?.icon ? (
-                              <img src={MODEL_OPTIONS.find(o => o.id === modelId)?.icon} className="w-5 h-5 rounded object-contain bg-black/40" alt="" />
-                            ) : (
-                              <div className="w-5 h-5 rounded bg-gray-800 flex items-center justify-center border border-gray-700">
-                                <span className="text-[10px] uppercase font-bold text-gray-400">{MODEL_OPTIONS.find(o => o.id === modelId)?.provider[0]}</span>
-                              </div>
-                            )}
-                            <span className="text-gray-200 text-sm font-medium">{MODEL_OPTIONS.find(o => o.id === modelId)?.label}</span>
-                          </div>
-                          <span className="text-gray-500 text-xs text-opacity-70">▼</span>
+                        <div className="app-panel p-4 space-y-2">
+                          <label className="text-xs uppercase tracking-[0.2em] text-gray-400">Extra look notes</label>
+                          <input
+                            value={customStyle}
+                            onChange={(event) => setCustomStyle(event.target.value)}
+                            placeholder="Optional look or mood notes, appended to the prompt…"
+                            className="app-input"
+                            data-automation-id="image-gen.look-notes"
+                          />
                         </div>
-                        {isModelDropdownOpen && (
-                          <div className="absolute top-full left-0 right-0 mt-2 max-h-[400px] overflow-y-auto app-menu border border-indigo-500/20 rounded-2xl shadow-2xl">
-                            {MODEL_OPTIONS.map((option) => (
-                              <div
-                                key={option.id}
-                                className={`p-3 cursor-pointer hover:bg-indigo-500/8 border-b border-white/5 last:border-0 flex items-start gap-3 transition-colors ${modelId === option.id ? 'bg-indigo-500/10' : ''}`}
-                                onClick={() => { setModelId(option.id); setAppliedSmartRoute(null); setIsModelDropdownOpen(false); }}
-                              >
-                                {option.icon ? (
-                                  <img src={option.icon} className="w-10 h-10 rounded-lg mt-0.5 object-cover bg-black/40 shadow-sm border border-gray-800" alt="" />
-                                ) : (
-                                  <div className="w-10 h-10 rounded-lg mt-0.5 bg-gray-800 flex items-center justify-center flex-shrink-0 shadow-sm border border-gray-700">
-                                    <span className="text-xs text-gray-400 font-bold uppercase">{option.provider[0]}</span>
-                                  </div>
-                                )}
-                                <div className="flex flex-col flex-1">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className={`text-sm font-medium ${modelId === option.id ? 'text-indigo-200' : 'text-gray-200'}`}>{option.label}</span>
-                                    {isProMode && (
-                                      <span className="text-[9px] uppercase tracking-wider text-gray-400 px-1.5 py-0.5 bg-black/20 rounded-full border border-white/10">{option.provider}</span>
-                                    )}
-                                  </div>
-                                  {option.goodFor && (
-                                    <span className="text-xs text-gray-400 mt-1 leading-snug break-words pr-2">{option.goodFor}</span>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        </div>
-                        <div className="grid gap-4 md:grid-cols-2">
-                          <div>
-                        <label className="text-xs uppercase tracking-[0.12em] text-gray-500">Format</label>
-                        <select
-                          value={aspectRatio}
-                          onChange={(event) => setAspectRatio(event.target.value as (typeof ASPECT_RATIOS)[number])}
-                          className="app-select mt-1"
-                          disabled={!supportsAspect}
-                        >
-                          {availableAspectRatios.map((ratio) => (
-                            <option key={ratio} value={ratio}>
-                              {ratio}
-                            </option>
-                          ))}
-                        </select>
-                        {!supportsAspect && <p className="text-[11px] text-gray-500 mt-1">Uses default ratio for this model.</p>}
-                        {lensPreset?.aspectRatioOverride && (
-                          <p className="text-[11px] text-amber-300 mt-1">
-                            Framing override: {lensPreset.aspectRatioOverride}
-                          </p>
-                        )}
-                        {modelId === 'imagen' && imagenAspectRatio !== effectiveAspectRatio && (
-                          <p className="text-[11px] text-gray-500 mt-1">Imagen supports standard ratios only.</p>
-                        )}
-                          </div>
-                          <div>
-                        <label className="text-xs uppercase tracking-[0.12em] text-gray-500">Output Size</label>
-                        <select
-                          value={imageSize}
-                          onChange={(event) => setImageSize(event.target.value as (typeof IMAGE_SIZES)[number])}
-                          className="app-select mt-1"
-                          disabled={!supportsSize}
-                        >
-                          {IMAGE_SIZES.map((size) => (
-                            <option key={size} value={size}>
-                              {size}
-                            </option>
-                          ))}
-                        </select>
-                        {!supportsSize && <p className="text-[11px] text-gray-500 mt-1">Size control is limited for this model.</p>}
-                          </div>
-                        </div>
-                        <div>
-                        <label className="text-xs uppercase tracking-[0.12em] text-gray-500">Extra Look Notes</label>
-                        <input
-                          value={customStyle}
-                          onChange={(event) => setCustomStyle(event.target.value)}
-                          placeholder="Optional look or mood notes..."
-                          className="app-input mt-1"
-                        />
-                        </div>
-                        {generationCostEstimate && (
-                          <div className="rounded-xl border border-white/8 bg-black/10 px-3 py-2 text-sm text-gray-300">
-                            {billingMode === 'byok'
-                              ? `Estimated provider cost: ${formatUsd(generationCostEstimate.providerUsd)}`
-                              : `Estimated cost: ${generationCostEstimate.credits} credits`}
-                            {currentModelEta ? ` · ETA ${currentModelEta}` : ''}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="sticky bottom-0 z-10 -mx-6 border-t border-white/6 bg-[rgb(var(--app-bg-rgb)/0.92)] px-6 py-4 backdrop-blur-xl">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                      <button
-                        onClick={handleGenerate}
-                        disabled={!readyForGeneration}
-                        className="app-button app-primary disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {activeJobs.length > 0 ? `Create Image (${activeJobs.length} running)` : 'Create Image'}
-                      </button>
-                      <div className="flex items-center gap-3 text-xs text-gray-400">
-                        {modelId === 'comfyui' ? (
-                          <span>Local ComfyUI — no cost</span>
-                        ) : generationCostEstimate ? (
-                          <span>
-                            {billingMode === 'byok'
-                              ? `~${formatUsd(generationCostEstimate.providerUsd)}`
-                              : `${generationCostEstimate.credits} credits`}
-                          </span>
-                        ) : null}
-                        {currentModelEta && <span>ETA {currentModelEta}</span>}
-                        {billingMode === 'byok' && <span className="px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/30 text-sky-300 text-[10px]">BYOK</span>}
-                      </div>
-                      {finalPrompt && (
-                        <p className="text-[10px] text-gray-500 w-full mt-1 truncate">
-                          Final: {finalPrompt.slice(0, 200)}{finalPrompt.length > 200 ? '...' : ''}
-                        </p>
-                      )}
-                      </div>
-                    </div>
-
-                    {status && (
-                      <div className="rounded-xl border border-white/8 bg-black/10 px-4 py-3 text-sm text-gray-300">
-                        {status}
-                      </div>
-                    )}
-
-                    {/* ─── Advanced Visual Settings (collapsible) ─── */}
-                    <details className="group">
-                      <summary className="cursor-pointer flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-gray-400 hover:text-gray-200 transition-colors select-none py-2">
-                        <svg className="w-3 h-3 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-                        Creative Direction & Advanced Options
-                        <span className="text-[10px] text-gray-600 normal-case tracking-normal">
-                          (Look, framing, references, extras)
-                        </span>
-                      </summary>
-                      <div className="mt-3 space-y-5 animate-in fade-in slide-in-from-top-2 duration-300">
 
                         <div className="app-panel p-4 space-y-4">
                           <div className="text-xs uppercase tracking-[0.2em] text-gray-400">Framing & Camera Feel</div>
@@ -4680,130 +4759,6 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
                           />
                         </div>
 
-                        <div className="app-panel p-4 space-y-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="text-xs uppercase tracking-[0.2em] text-gray-400">Reference Images</div>
-                              <p className="text-[11px] text-gray-500 mt-1">
-                                {supportsReferences
-                                  ? isComfyUi
-                                    ? `Up to ${referenceLimit} image. The first one will guide the starting frame.`
-                                    : modelId === 'firered'
-                                      ? `Up to ${referenceLimit} images. FireRed needs at least one reference or moodboard image.`
-                                      : `Up to ${referenceLimit} images. If you leave this empty, moodboard images are used when supported.`
-                                  : 'This engine does not use reference images.'}
-                              </p>
-                            </div>
-                            <span className="text-xs text-gray-400">
-                              {contextReferences.length}/{supportsReferences ? referenceLimit : 0}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <label className={`app-button app-secondary text-xs cursor-pointer ${supportsReferences ? '' : 'opacity-50 cursor-not-allowed'}`}>
-                              <UploadIcon className="w-4 h-4" />
-                              Upload
-                              <input
-                                type="file"
-                                multiple
-                                accept="image/*"
-                                className="hidden"
-                                disabled={!supportsReferences}
-                                onChange={(event) => {
-                                  handleContextUpload(event.target.files);
-                                  event.currentTarget.value = '';
-                                }}
-                              />
-                            </label>
-                            {contextReferences.length > 0 && (
-                              <button className="app-button app-tertiary text-xs" onClick={handleContextClear}>
-                                <TrashIcon className="w-4 h-4" />
-                                Clear
-                              </button>
-                            )}
-                            {referenceOverflow && (
-                              <span className="text-[11px] text-amber-300">
-                                Only first {referenceLimit} will be used.
-                              </span>
-                            )}
-                          </div>
-                          {contextReferences.length === 0 ? (
-                            <div className="text-[11px] text-gray-500 border border-dashed border-gray-700 rounded-lg p-3 text-center">
-                              Drop reference images here if you want model context beyond the moodboard.
-                            </div>
-                          ) : (
-                            <div className="grid gap-3 sm:grid-cols-3">
-                              {contextReferences.map((item) => (
-                                <div key={item.id} className="relative aspect-video bg-black/60 rounded-lg overflow-hidden border border-gray-700">
-                                  <img src={item.url} alt="Context reference" className="w-full h-full object-cover" />
-                                  <button
-                                    className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded"
-                                    onClick={() => handleContextRemove(item.id)}
-                                  >
-                                    Remove
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {characterReferences.length > 0 && (
-                          <div className="app-panel p-4 space-y-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <div className="text-xs uppercase tracking-[0.2em] text-gray-400">Characters</div>
-                                <p className="text-[11px] text-gray-500 mt-1">
-                                  Click a character to insert @tag and use the reference as context.
-                                </p>
-                              </div>
-                            </div>
-                            <div className="grid gap-3 sm:grid-cols-2">
-                              {characterReferences.map((char) => {
-                                const tag = normalizeCharacterTag(char.name);
-                                return (
-                                  <button
-                                    key={char.id}
-                                    className="app-card p-3 flex items-center gap-3 text-left hover:border-indigo-400/40"
-                                    onClick={() => {
-                                      setPrompt((prev) => (prev.includes(tag) ? prev : `${prev} ${tag}`.trim()));
-                                      if (char.imageUrl) {
-                                        setContextReferences((prev) => {
-                                          if (prev.some((ref) => ref.url === char.imageUrl)) return prev;
-                                          return [
-                                            { id: `char-${char.id}`, url: char.imageUrl!, file: undefined },
-                                            ...prev,
-                                          ];
-                                        });
-                                      }
-                                    }}
-                                  >
-                                    <div className="w-10 h-10 rounded-lg overflow-hidden bg-black/40">
-                                      {char.imageUrl ? (
-                                        <img src={char.imageUrl} alt={char.name} className="w-full h-full object-cover" />
-                                      ) : null}
-                                    </div>
-                                    <div className="min-w-0">
-                                      <div className="text-sm text-gray-200 truncate">{char.name}</div>
-                                      <div className="text-[10px] text-indigo-300">{tag}</div>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="app-panel p-3 flex items-center justify-between text-sm text-gray-300">
-                          <span>{moodboard.length} moodboard images</span>
-                          <button className="app-button app-secondary text-xs" onClick={() => setActiveTab('moodboard')}>
-                            Edit Moodboard
-                          </button>
-                        </div>
-                        {moodboard.length > 0 && !supportsReferences && (
-                          <p className="text-xs text-gray-500">
-                            This model does not accept reference images. Moodboard guidance will be text-only.
-                          </p>
-                        )}
 
                       </div>{/* end Advanced Visual Settings content */}
                     </details>
@@ -5276,14 +5231,19 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
                     </div>
                     <div className="space-y-2">
                       {activeJobs.map((job) => (
-                        <div key={job.id} className="app-card p-3 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="text-xs text-gray-200 truncate">{job.prompt}</div>
-                            <div className="text-[10px] text-indigo-300">{job.modelLabel || 'Model'}</div>
+                        <div key={job.id} className={`app-card p-3 space-y-1 ${job.status === 'error' ? 'border border-red-500/40' : ''}`} data-automation-id={`image-gen.job.${job.id}`}>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-xs text-gray-200 truncate">{job.prompt}</div>
+                              <div className="text-[10px] text-indigo-300">{job.modelLabel || 'Model'}{job.aspectRatio ? ` · ${formatAspectRatio(job.aspectRatio)}` : ''}</div>
+                            </div>
+                            <span className={`text-[10px] uppercase tracking-[0.2em] ${job.status === 'error' ? 'text-red-300' : 'text-gray-400'}`}>
+                              {job.status}
+                            </span>
                           </div>
-                          <span className="text-[10px] text-gray-400 uppercase tracking-[0.2em]">
-                            {job.status}
-                          </span>
+                          {job.status === 'error' && job.error && (
+                            <div className="text-[11px] leading-snug text-red-200 break-words" data-automation-id={`image-gen.job.${job.id}.error`}>{job.error}</div>
+                          )}
                         </div>
                       ))}
                     </div>
