@@ -22,6 +22,7 @@ import {
 } from '../../workspaces/edit-pro/markers.ts';
 import { adjacentEditPoint, editPoints, extractRange, liftRange, rangeEditTracks, rippleDeleteClip } from '../../workspaces/edit-pro/editOps.ts';
 import { parseTimecodeInput } from '../../workspaces/edit-pro/timecodeInput.ts';
+import { clipIdsForEnableToggle, isClipEnabled, setClipsEnabled, toggleClipsEnabled } from '../../workspaces/edit-pro/clipEnable.ts';
 import { invokeLiveCommand } from '../liveCommands.ts';
 import { findClip, numArg, registerStudioToolModule, str, type StudioToolContext, type StudioToolModule } from '../toolModules.ts';
 import type { Workspace } from '../../types.ts';
@@ -213,7 +214,7 @@ export const TIMELINE_TOOL_MODULE: StudioToolModule = {
         /* ── Clips ── */
         {
             name: 'timeline_list_clips',
-            description: 'List the tracks and the clips on the timeline (id, media name and type, track, start/end/duration in seconds, source in/out, speed, selected, GPU effects). Optional trackId, or time (seconds) to list only the clips under that time. Use the ids with fx_*, timeline_select_clip and other clip tools.',
+            description: 'List the tracks and the clips on the timeline (id, media name and type, track, start/end/duration in seconds, source in/out, speed, selected, enabled, GPU effects). Disabled clips (enabled: false) stay on the timeline but are not played or exported. Optional trackId, or time (seconds) to list only the clips under that time. Use the ids with fx_*, timeline_select_clip and other clip tools.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -244,6 +245,7 @@ export const TIMELINE_TOOL_MODULE: StudioToolModule = {
                             sourceOut: clip.sourceOut ?? null,
                             speed: clip.speed,
                             selected: clip.id === state.selectedClipId,
+                            enabled: isClipEnabled(clip),
                             fx: (clip.fxStack ?? []).map((entry) => entry.effectId),
                         };
                     });
@@ -325,6 +327,41 @@ export const TIMELINE_TOOL_MODULE: StudioToolModule = {
                 ctx.actions.setTimelineClips(rippleDeleteClip(ctx.getState().timelineClips, clip.id));
                 if (ctx.getState().selectedClipId === clip.id) ctx.actions.selectClip(null);
                 return { removed: clip.id, closedGap: clip.end - clip.start };
+            },
+        },
+        {
+            name: 'timeline_clip_enable',
+            description: 'Enable or disable timeline clips (DaVinci Resolve "D"). A disabled clip keeps its place but is not played, rendered or exported (audio is silent), so the track below shows through. clipIds (or clipId; default: the selected clip). enabled true / false, or omit to toggle like D (any enabled → all disabled, else all enabled). includeLinked also switches the linked video/audio partner of the same media. Undoable.',
+            writes: true,
+            parameters: {
+                type: 'object',
+                properties: {
+                    clipIds: { type: 'array', items: { type: 'string' } },
+                    clipId: { type: 'string' },
+                    enabled: { type: 'boolean', description: 'true = enable, false = disable, omitted = toggle.' },
+                    includeLinked: { type: 'boolean', description: 'Also the linked partner clips (same media, same in/out on another track).' },
+                },
+            },
+            handler: (args, ctx) => {
+                const state = ctx.getState();
+                const requested = Array.isArray(args.clipIds)
+                    ? (args.clipIds as unknown[]).filter((id): id is string => typeof id === 'string' && id.length > 0)
+                    : [];
+                if (requested.length === 0) requested.push(findClip(ctx, args.clipId).id);
+                const missing = requested.filter((id) => !state.timelineClips.some((clip) => clip.id === id));
+                if (missing.length > 0) throw new Error(`Clip ${missing.join(', ')} not found (see timeline_list_clips).`);
+                const ids = clipIdsForEnableToggle(state.timelineClips, requested, args.includeLinked === true);
+                let next = state.timelineClips;
+                let enabled: boolean;
+                if (typeof args.enabled === 'boolean') {
+                    enabled = args.enabled;
+                    next = setClipsEnabled(state.timelineClips, ids, enabled);
+                } else {
+                    ({ clips: next, enabled } = toggleClipsEnabled(state.timelineClips, ids));
+                }
+                const changed = next !== state.timelineClips;
+                if (changed) ctx.actions.setTimelineClips(next);
+                return { clipIds: ids, enabled, changed };
             },
         },
         {

@@ -156,6 +156,7 @@ export function computeRenderSegments(
         const media = mediaMap.get(clip.mediaId);
         if (!track || track.isMuted || (hasSoloVideo && !track.isSolo)) return false;
         if (!media || (media.type !== 'video' && media.type !== 'image')) return false;
+        if (clip.disabled === true) return false;
         return clip.end - clip.start > EPS;
     });
     if (visual.length === 0) return [];
