@@ -11,6 +11,13 @@ const ffmpegStatic = require('ffmpeg-static');
 const hasFfmpeg = Boolean(ffmpegStatic) && fs.existsSync(ffmpegStatic);
 const { renderTimeline } = require('./ffmpeg-handler');
 
+// Some ffmpeg builds (e.g. the Linux CI binary) ship without drawtext/lut3d; burn-in tests need both.
+const ffmpegFilters = (() => {
+    if (!hasFfmpeg) return '';
+    try { return String(execFileSync(ffmpegStatic, ['-hide_banner', '-filters'], { stdio: 'pipe' })); } catch { return ''; }
+})();
+const hasBurnInFilters = /\bdrawtext\b/.test(ffmpegFilters) && /\blut3d\b/.test(ffmpegFilters);
+
 const run = (args) => execFileSync(ffmpegStatic, ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
 const probe = (file) => {
     try {
@@ -62,7 +69,7 @@ test.after(() => {
 
 const baseSettings = { width: 320, height: 180, fps: 25, bitrateKbps: 1500, gpuAcceleration: 'off', videoCodec: 'h264', container: 'mp4', bitDepth: 8, colorProfile: 'rec709' };
 
-test('delivery: media file with range, audio mix, burn-ins, LUT and image overlay', { skip: !hasFfmpeg, timeout: 120000 }, async () => {
+test('delivery: media file with range, audio mix, burn-ins, LUT and image overlay', { skip: !hasFfmpeg ? true : !hasBurnInFilters ? 'ffmpeg build lacks drawtext/lut3d' : false, timeout: 120000 }, async () => {
     const { dir, project } = makeFixture();
     const progress = [];
     const out = await renderTimeline(dir, project, {
