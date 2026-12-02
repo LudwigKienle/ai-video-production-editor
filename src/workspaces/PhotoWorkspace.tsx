@@ -184,7 +184,26 @@ type Interaction =
   | { kind: 'move'; start: Point; layerId: string; origin: Point; base: PhotoDoc }
   | { kind: 'crop'; handle: CropHandle | 'new'; start: Point; rect: Rect }
   | { kind: 'gradient'; start: Point; end: Point }
+  | { kind: 'sam'; start: Point; end: Point; startScreen: Point; exclude: boolean }
   | { kind: 'paint' };
+
+/** Upload of the flattened image for SAM 3, with the scale from document px to upload px. */
+type SamUpload = { payload: { base64: string; mimeType: string }; sx: number; sy: number };
+/**
+ * SAM-3 click selection in progress: one object refined by several clicks/a box.
+ * Each click reruns SAM with all points and combines the result with `base`
+ * (the selection before the object was started) by `mode`.
+ */
+type SamSession = {
+  docId: string;
+  mode: SelectionMode;
+  base: HTMLCanvasElement | null;
+  points: SegmentPoint[];
+  box: Rect | null;
+  upload: SamUpload | null;
+  /** Selection key this session committed last; another key means the selection changed elsewhere. */
+  resultKey: string | null;
+};
 
 const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, seedImageUrl, onConsumeSeed }) => {
   // Documents live in a module-level store so a page switch or hot reload
@@ -283,6 +302,9 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const strokeRef = useRef<PaintStroke | null>(null);
   const interRef = useRef<Interaction | null>(null);
   const polyRef = useRef<Point[] | null>(null);
+  const samRef = useRef<SamSession | null>(null);
+  const samBusyRef = useRef(false);
+  const [samInfo, setSamInfo] = useState<{ points: number } | null>(null);
   const pointerRef = useRef<Point | null>(null);
   const pinnedRef = useRef(new Set<string>());
   const cloneSourceRef = useRef<Point | null>(null);
@@ -652,6 +674,32 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         inter.points.forEach((p, i) => { const s = toS(p); if (i) ctx.lineTo(s.x, s.y); else ctx.moveTo(s.x, s.y); });
       });
     }
+    if (inter?.kind === 'sam' || samRef.current) {
+      const sam = samRef.current;
+      const boxes: Rect[] = [];
+      if (sam?.box) boxes.push(sam.box);
+      if (inter?.kind === 'sam' && Math.hypot((inter.end.x - inter.start.x) * v.zoom, (inter.end.y - inter.start.y) * v.zoom) >= 4) boxes.push(rectFromDrag(inter.start, inter.end, {}));
+      for (const r of boxes) {
+        const a = toS({ x: r.x, y: r.y });
+        dashed(() => { ctx.beginPath(); ctx.rect(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5, r.width * v.zoom, r.height * v.zoom); });
+      }
+      ctx.save();
+      for (const pt of sam?.points ?? []) {
+        const q = toS(pt);
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = pt.label ? '#22c55e' : '#ef4444';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(q.x - 2.5, q.y); ctx.lineTo(q.x + 2.5, q.y);
+        if (pt.label) { ctx.moveTo(q.x, q.y - 2.5); ctx.lineTo(q.x, q.y + 2.5); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     if (polyRef.current?.length) {
       const pts = polyRef.current;
       const cursor = pointerRef.current;
@@ -812,7 +860,12 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     const group = groupOfTool(next);
     setLastUsed((prev) => (prev[group.id] === next ? prev : { ...prev, [group.id]: next }));
     polyRef.current = null;
+    samRef.current = null;
+    setSamInfo(null);
   }, []);
+
+  // A new selection mode starts a new SAM object.
+  useEffect(() => { samRef.current = null; setSamInfo(null); }, [selectionMode, activeId]);
 
   // Crop box appears with the crop tool.
   useEffect(() => {
@@ -1090,13 +1143,15 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const gaussianBlur = useCallback((radius: number) => editPixels('Gaußscher Weichzeichner', (src, layer, mask) => blurCanvas(src, radius, mask, { x: -layer.x, y: -layer.y })), [editPixels]);
 
   // ---------- Selection ----------
-  const commitSelection = useCallback((mask: HTMLCanvasElement | null, bounds: Rect | null, label: string) => {
+  /** Returns the new selection's pixel key (null = deselected). */
+  const commitSelection = useCallback((mask: HTMLCanvasElement | null, bounds: Rect | null, label: string): string | null => {
     if (!mask || rectIsEmpty(bounds)) {
       dispatch({ type: 'selection', selection: null }, label);
-      return;
+      return null;
     }
     const key = store.put(mask, 'sel');
     dispatch({ type: 'selection', selection: { pixelKey: key, bounds: bounds! } }, label);
+    return key;
   }, [dispatch, store]);
 
   const applyShape = useCallback((shape: MaskShape, mode: SelectionMode, label: string, featherOverride?: number) => {
@@ -1185,6 +1240,112 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       setBusy(null);
     }
   }, [commitSelection, flattenedPayload, say, selectionMode, store]);
+
+  /**
+   * SAM 3 (fal) on the flattened image. Points and box are in document px. With
+   * points or a box the text prompt is not sent (SAM would ignore the geometry and
+   * take the first match anywhere); a box also clips the result to itself.
+   */
+  const samSegment = useCallback(async (
+    d: PhotoDoc,
+    query: { prompt?: string; points?: SegmentPoint[]; box?: Rect | null },
+    opts: { upload?: SamUpload | null; maxMasks?: number } = {},
+  ): Promise<{ mask: HTMLCanvasElement; found: number; upload: SamUpload; promptIgnored: boolean }> => {
+    let upload = opts.upload ?? null;
+    if (!upload) {
+      const { payload, canvas } = await flattenedPayload(d, 1536);
+      if (!payload) throw new Error('Bild konnte nicht gelesen werden.');
+      upload = { payload, sx: canvas.width / d.width, sy: canvas.height / d.height };
+    }
+    const { sx, sy } = upload;
+    const points: SegmentPoint[] = (query.points ?? []).map((pt) => ({ x: pt.x * sx, y: pt.y * sy, label: pt.label }));
+    const box = query.box && query.box.width >= 1 && query.box.height >= 1 ? query.box : null;
+    const boxes: SegmentBox[] = box ? [{ x_min: box.x * sx, y_min: box.y * sy, x_max: (box.x + box.width) * sx, y_max: (box.y + box.height) * sy }] : [];
+    const geometry = points.length > 0 || boxes.length > 0;
+    const prompt = query.prompt?.trim() || undefined;
+    const urls = await segmentImage(upload.payload, { prompt: geometry ? undefined : prompt, points, boxes }, { maxMasks: opts.maxMasks ?? 6 });
+    const mask = makeCanvas(d.width, d.height);
+    const m = ctx2d(mask);
+    for (const url of urls) m.drawImage(maskFromLuminance(await loadImage(url), d.width, d.height), 0, 0);
+    if (box) {
+      // Safety net: nothing outside the box (small margin for the soft edge).
+      const pad = Math.max(4, Math.round(Math.max(box.width, box.height) * 0.02));
+      const keep = makeCanvas(d.width, d.height);
+      const k = ctx2d(keep);
+      k.fillStyle = '#fff';
+      k.fillRect(box.x - pad, box.y - pad, box.width + pad * 2, box.height + pad * 2);
+      m.globalCompositeOperation = 'destination-in';
+      m.drawImage(keep, 0, 0);
+      m.globalCompositeOperation = 'source-over';
+    }
+    return { mask, found: urls.length, upload, promptIgnored: geometry && Boolean(prompt) };
+  }, [flattenedPayload]);
+
+  /** Combine a found mask with a base selection (new/add/subtract/intersect). */
+  const combineFound = useCallback((base: HTMLCanvasElement | null | undefined, found: HTMLCanvasElement, combine: SelectionMode) => {
+    if (!base || combine === 'new') return found;
+    const mask = cloneCanvas(base);
+    const c = ctx2d(mask);
+    c.globalCompositeOperation = combine === 'subtract' ? 'destination-out' : combine === 'intersect' ? 'destination-in' : 'source-over';
+    c.drawImage(found, 0, 0);
+    return mask;
+  }, []);
+
+  const finishSam = useCallback(() => {
+    if (!samRef.current) return false;
+    samRef.current = null;
+    setSamInfo(null);
+    schedule({ overlay: true });
+    return true;
+  }, [schedule]);
+
+  /**
+   * SAM-3 click tool: a click (point) or drag (box) on the image. Clicks while an
+   * object is open refine it; exclude = background point.
+   */
+  const samClick = useCallback(async (input: { point?: Point; box?: Rect; exclude: boolean }) => {
+    const d = docRef.current;
+    if (!d) return;
+    if (samBusyRef.current) { say('SAM 3 rechnet noch …'); return; }
+    let session = samRef.current;
+    const currentKey = d.selection?.pixelKey ?? null;
+    if (session && (session.docId !== activeIdRef.current || session.resultKey !== currentKey)) session = null;
+    if (!session) {
+      if (input.point && input.exclude && !input.box) { say('Erst aufs Objekt klicken (einschließen), dann Bereiche ausschließen.'); return; }
+      const prev = store.get(d.selection?.pixelKey);
+      if (!prev && (selectionMode === 'subtract' || selectionMode === 'intersect')) { say('Es gibt keine Auswahl, von der abgezogen werden könnte.'); return; }
+      session = { docId: activeIdRef.current ?? '', mode: prev ? selectionMode : 'new', base: prev ? cloneCanvas(prev) : null, points: [], box: null, upload: null, resultKey: currentKey };
+    }
+    const next: SamSession = {
+      ...session,
+      points: input.point ? [...session.points, { x: input.point.x, y: input.point.y, label: input.exclude ? 0 : 1 }] : session.points,
+      box: input.box ?? session.box,
+    };
+    samRef.current = next;
+    setSamInfo({ points: next.points.length });
+    schedule({ overlay: true });
+    samBusyRef.current = true;
+    setBusy('SAM 3 sucht das Objekt …');
+    try {
+      const { mask: found, upload } = await samSegment(d, { points: next.points, box: next.box }, { upload: next.upload, maxMasks: 1 });
+      next.upload = upload;
+      const feathered = featherState > 0 ? featherMask(found, featherState) : found;
+      const mask = combineFound(next.base, feathered, next.mode);
+      const bounds = scanMaskBounds(mask);
+      if (!bounds) say('SAM 3 hat hier nichts gefunden.');
+      else say(`Objekt ausgewählt (${next.points.length} ${next.points.length === 1 ? 'Punkt' : 'Punkte'}${next.box ? ' + Rahmen' : ''}). Weiter klicken verfeinert, Esc/Eingabe beendet.`);
+      next.resultKey = commitSelection(bounds ? mask : null, bounds, 'SAM-3-Auswahl');
+    } catch (error) {
+      say(`SAM-3-Auswahl fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+      // Drop the click that failed so the next one starts from the last good state.
+      samRef.current = session.points.length || session.box ? { ...session, upload: next.upload } : null;
+      setSamInfo(samRef.current ? { points: samRef.current.points.length } : null);
+    } finally {
+      samBusyRef.current = false;
+      setBusy(null);
+      schedule({ overlay: true });
+    }
+  }, [combineFound, commitSelection, featherState, samSegment, say, schedule, selectionMode, store]);
 
   // ---------- Generative fill / heal / expand ----------
   const runInpaint = useCallback(async (promptOverride: string | undefined, opts: { label: string; layerName: string; docOverride?: PhotoDoc; model?: InpaintModel } = { label: 'Generative Füllung', layerName: 'Generative Füllung' }): Promise<boolean> => {
@@ -1770,6 +1931,9 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       case 'object-select':
         void selectSubject();
         return;
+      case 'sam-select':
+        interRef.current = { kind: 'sam', start: p, end: p, startScreen: s, exclude: e.altKey || e.shiftKey };
+        break;
       case 'move': {
         let layer = getActiveLayer(d);
         if (autoSelect || e.metaKey || e.ctrlKey) {
@@ -1830,6 +1994,9 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       case 'lasso':
         inter.points.push(p);
         break;
+      case 'sam':
+        inter.end = p;
+        break;
       case 'move': {
         let dx = p.x - inter.start.x;
         let dy = p.y - inter.start.y;
@@ -1882,6 +2049,22 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         if (inter.points.length >= 3) applyShape({ kind: 'poly', points: inter.points }, inter.mode, 'Lasso');
         else if (inter.mode === 'new') deselect();
         break;
+      case 'sam': {
+        if (!d) break;
+        const v = viewRef.current!;
+        const end = docToScreen(v, inter.end);
+        const clampPt = (q: Point) => ({ x: Math.max(0, Math.min(d.width - 1, q.x)), y: Math.max(0, Math.min(d.height - 1, q.y)) });
+        if (Math.hypot(end.x - inter.startScreen.x, end.y - inter.startScreen.y) < 4) {
+          const pt = clampPt(inter.start);
+          if (inter.start.x < 0 || inter.start.y < 0 || inter.start.x > d.width || inter.start.y > d.height) break;
+          void samClick({ point: pt, exclude: inter.exclude });
+        } else {
+          const box = clampRect(rectFromDrag(inter.start, inter.end, {}), d.width, d.height);
+          if (box.width >= 2 && box.height >= 2) void samClick({ box, exclude: false });
+        }
+        schedule({ overlay: true });
+        break;
+      }
       case 'move': {
         const live = shownDocRef.current;
         if (live && d && live !== d) {
@@ -2032,11 +2215,13 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     }
     if (key === 'Escape') {
       if (polyRef.current) { polyRef.current = null; schedule({ overlay: true }); return true; }
+      if (finishSam()) return true;
       if (tool === 'crop' && crop) { cancelCrop(); return true; }
       return false;
     }
     if (key === 'Enter') {
       if (polyRef.current) { closePolygon(); return true; }
+      if (finishSam()) return true;
       if (tool === 'crop' && crop) { commitCrop(); return true; }
       return true;
     }
@@ -2277,42 +2462,32 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       const rawBox = Array.isArray(args.box) && args.box.length === 4 ? (args.box as unknown[]).map(Number) : null;
       if (!prompt && !rawPoints.length && !rawBox) throw new Error('prompt, points oder box fehlt: was soll ausgewählt werden?');
       const combine = (['new', 'add', 'subtract', 'intersect'].includes(args.combine) ? args.combine : 'new') as SelectionMode;
-      const what = prompt || (rawBox ? 'Rahmen' : 'Klickpunkte');
+      // Points and boxes come normalized (0..1) or in document px.
+      const pixels = args.units === 'pixels';
+      const points: SegmentPoint[] = rawPoints.map((pt) => {
+        const p = toDocPoint(pt, d.width, d.height, pixels);
+        return p ? { x: p.x, y: p.y, label: (Array.isArray(pt) && Number(pt[2]) === 0 ? 0 : 1) as 0 | 1 } : null;
+      }).filter((p): p is SegmentPoint => Boolean(p));
+      let box: Rect | null = null;
+      if (rawBox && rawBox.every(Number.isFinite)) {
+        const a = toDocPoint([rawBox[0], rawBox[1]], d.width, d.height, pixels);
+        const b = toDocPoint([rawBox[2], rawBox[3]], d.width, d.height, pixels);
+        if (a && b) box = clampRect({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) }, d.width, d.height);
+      }
+      const geometry = points.length > 0 || Boolean(box);
+      const what = geometry ? (prompt ? `${prompt} (Rahmen/Klicks)` : box ? 'Rahmen' : 'Klickpunkte') : prompt;
       setBusy(`„${what}“ wird gesucht (SAM 3) …`);
       let found = 0;
+      let promptIgnored = false;
       try {
-        const { payload, canvas: flatCanvas } = await flattenedPayload(d, 1536);
-        if (!payload) throw new Error('Bild konnte nicht gelesen werden.');
-        // Points and boxes come normalized (0..1) or in document px; SAM sees the downscaled upload.
-        const pixels = args.units === 'pixels';
-        const sx = flatCanvas.width / d.width;
-        const sy = flatCanvas.height / d.height;
-        const toUpload = (pt: unknown) => { const p = toDocPoint(pt, d.width, d.height, pixels); return p ? { x: p.x * sx, y: p.y * sy } : null; };
-        const points: SegmentPoint[] = rawPoints.map((pt) => {
-          const p = toUpload(pt);
-          return p ? { ...p, label: (Array.isArray(pt) && Number(pt[2]) === 0 ? 0 : 1) as 0 | 1 } : null;
-        }).filter((p): p is SegmentPoint => Boolean(p));
-        let boxes: SegmentBox[] = [];
-        if (rawBox && rawBox.every(Number.isFinite)) {
-          const a = toUpload([rawBox[0], rawBox[1]]);
-          const b = toUpload([rawBox[2], rawBox[3]]);
-          if (a && b) boxes = [{ x_min: Math.min(a.x, b.x), y_min: Math.min(a.y, b.y), x_max: Math.max(a.x, b.x), y_max: Math.max(a.y, b.y) }];
-        }
-        const urls = await segmentImage(payload, { prompt: prompt || undefined, points, boxes }, { maxMasks: Number(args.maxMasks) || 6 });
-        found = urls.length;
-        const union = makeCanvas(d.width, d.height);
-        const u = ctx2d(union);
-        for (const url of urls) u.drawImage(maskFromLuminance(await loadImage(url), d.width, d.height), 0, 0);
+        // With points/box SAM gets only the geometry: a text prompt alongside makes it
+        // ignore them and pick the first match anywhere in the image.
+        const res = await samSegment(d, { prompt: prompt || undefined, points, box }, { maxMasks: geometry ? 1 : Number(args.maxMasks) || 6 });
+        found = res.found;
+        promptIgnored = res.promptIgnored;
         const feather = Math.max(0, Number(args.feather ?? 1.5));
-        const found_ = feather > 0 ? featherMask(union, feather) : union;
-        const prev = store.get(docRef.current?.selection?.pixelKey);
-        let mask = found_;
-        if (prev && combine !== 'new') {
-          mask = cloneCanvas(prev);
-          const c = ctx2d(mask);
-          c.globalCompositeOperation = combine === 'subtract' ? 'destination-out' : combine === 'intersect' ? 'destination-in' : 'source-over';
-          c.drawImage(found_, 0, 0);
-        }
+        const found_ = feather > 0 ? featherMask(res.mask, feather) : res.mask;
+        const mask = combineFound(store.get(docRef.current?.selection?.pixelKey), found_, combine);
         const bounds = scanMaskBounds(mask);
         if (!bounds) throw new Error(`Nichts gefunden für „${what}“.`);
         commitSelection(mask, bounds, `Auswahl: ${what}`);
@@ -2322,7 +2497,11 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         setBusy(null);
       }
       await settle();
-      return { selection: describeDoc(requireDoc()).selection, objects: found };
+      return {
+        selection: describeDoc(requireDoc()).selection,
+        objects: found,
+        ...(promptIgnored ? { note: 'prompt was not sent to SAM 3 because points/box were given (SAM ignores the geometry when a text prompt comes along); the result is limited to the box/clicks.' } : {}),
+      };
     },
     /** Polygon lasso from points (normalized or px). */
     [PHOTO_LIVE.selectionPolygon]: async (args) => {
@@ -2874,6 +3053,9 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         onZoomFit={fitToScreen}
         onZoomActual={zoomActual}
         onSelectSubject={() => void selectSubject()}
+        samActive={Boolean(samInfo)}
+        samPoints={samInfo?.points ?? 0}
+        onSamFinish={() => { finishSam(); say('SAM-Objekt abgeschlossen; der nächste Klick beginnt ein neues.'); }}
         onHeal={() => void handleHeal()}
         canHeal={hasSel}
         busy={Boolean(busy)}

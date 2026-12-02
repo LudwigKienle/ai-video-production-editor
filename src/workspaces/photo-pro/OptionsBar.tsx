@@ -42,6 +42,10 @@ type Props = {
   onZoomFit: () => void;
   onZoomActual: () => void;
   onSelectSubject: () => void;
+  /** SAM-3 click selection: an object is being refined (clicks add points to it). */
+  samActive?: boolean;
+  samPoints?: number;
+  onSamFinish?: () => void;
   onHeal: () => void;
   canHeal: boolean;
   busy: boolean;
@@ -119,6 +123,22 @@ const OptionsBar: React.FC<Props> = (p) => {
           <span className="psx-options__sep" />
           <button type="button" className="psx-btn psx-btn--primary" onClick={p.onSelectSubject} disabled={!p.hasDoc || p.busy} data-automation-id="photo.options.select-subject">Motiv auswählen</button>
           <span className="psx-hint">KI-Freistellung über Replicate (rembg); Ergebnis wird zur Auswahl.</span>
+        </>
+      )}
+      {t === 'sam-select' && (
+        <>
+          <SelectionModes mode={p.selectionMode} onChange={p.onSelectionMode} />
+          <span className="psx-options__sep" />
+          <span className="psx-options__group">
+            <span className="psx-options__label">Weiche Kante:</span>
+            <input className="psx-input psx-input--num" style={{ width: 40 }} value={p.feather} onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) p.onFeather(Math.max(0, Math.min(250, n))); }} data-automation-id="photo.options.sam-feather" />
+            <span className="psx-options__label">px</span>
+          </span>
+          <span className="psx-options__sep" />
+          <button type="button" className="psx-btn" onClick={p.onSamFinish} disabled={!p.samActive} title="Objekt abschließen (Eingabe/Esc); der nächste Klick beginnt ein neues Objekt" data-automation-id="photo.options.sam-finish">
+            {p.samActive ? `Objekt fertig (${p.samPoints ?? 0} Pkt.)` : 'Objekt fertig'}
+          </button>
+          <span className="psx-hint">Klick = einschließen, Alt/Umschalt+Klick = ausschließen, Ziehen = Rahmen. SAM 3 über fal, ca. 0,005 $ pro Klick.</span>
         </>
       )}
       {(t === 'brush' || t === 'eraser') && <BrushOptions brush={p.brush} onBrush={p.onBrush} />}

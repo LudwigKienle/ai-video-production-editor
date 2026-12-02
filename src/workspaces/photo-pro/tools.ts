@@ -8,6 +8,7 @@ export type ToolId =
   | 'marquee-rect' | 'marquee-ellipse'
   | 'lasso' | 'lasso-poly'
   | 'object-select'
+  | 'sam-select'
   | 'select-brush'
   | 'crop'
   | 'eyedropper'
@@ -30,6 +31,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
   lasso: { id: 'lasso', label: 'Lasso-Werkzeug', hint: 'Freihand um einen Bereich ziehen.', cursor: 'crosshair' },
   'lasso-poly': { id: 'lasso-poly', label: 'Polygon-Lasso-Werkzeug', hint: 'Punkte setzen, Doppelklick oder Eingabe schließt die Auswahl.', cursor: 'crosshair' },
   'object-select': { id: 'object-select', label: 'Objektauswahl-Werkzeug (KI)', hint: 'Motiv auswählen per KI-Freistellung (Replicate).', cursor: 'crosshair' },
+  'sam-select': { id: 'sam-select', label: 'SAM-3-Auswahl (KI)', hint: 'Aufs Objekt klicken = einschließen, Alt/Umschalt+Klick = ausschließen, Ziehen = Rahmen ums Objekt. Weitere Klicks verfeinern dasselbe Objekt; Esc oder Eingabe beendet es. Jeder Klick ist ein SAM-3-Aufruf über fal (ca. 0,005 $).', cursor: 'crosshair' },
   'select-brush': { id: 'select-brush', label: 'Auswahlpinsel', hint: 'Malt die Auswahl lila über das Bild; Alt malt weg. Dann Prompt eingeben und Generieren – nur die bemalte Stelle ändert sich.', cursor: 'none' },
   crop: { id: 'crop', label: 'Freistellungswerkzeug', hint: 'Griffe ziehen, Eingabe bestätigt, Esc bricht ab.', cursor: 'crosshair' },
   eyedropper: { id: 'eyedropper', label: 'Pipette-Werkzeug', hint: 'Klick nimmt die Vordergrundfarbe auf, Alt+Klick die Hintergrundfarbe.', cursor: 'crosshair' },
@@ -52,7 +54,7 @@ export const TOOL_GROUPS: Array<ToolGroup & { gap?: boolean }> = [
   { id: 'move', key: 'V', tools: ['move'] },
   { id: 'marquee', key: 'M', tools: ['marquee-rect', 'marquee-ellipse'] },
   { id: 'lasso', key: 'L', tools: ['lasso', 'lasso-poly'] },
-  { id: 'select', key: 'W', tools: ['select-brush', 'object-select'] },
+  { id: 'select', key: 'W', tools: ['select-brush', 'sam-select', 'object-select'] },
   { id: 'crop', key: 'C', tools: ['crop'] },
   { id: 'eyedropper', key: 'I', tools: ['eyedropper'], gap: true },
   { id: 'heal', key: 'J', tools: ['spot-heal'] },
@@ -91,7 +93,7 @@ export function toolForShortcut(
 }
 
 export const PAINT_TOOLS: ToolId[] = ['brush', 'eraser', 'clone-stamp', 'dodge', 'burn', 'spot-heal', 'select-brush'];
-export const SELECTION_TOOLS: ToolId[] = ['marquee-rect', 'marquee-ellipse', 'lasso', 'lasso-poly', 'object-select'];
+export const SELECTION_TOOLS: ToolId[] = ['marquee-rect', 'marquee-ellipse', 'lasso', 'lasso-poly', 'object-select', 'sam-select'];
 export const isPaintTool = (tool: ToolId) => PAINT_TOOLS.includes(tool);
 export const isSelectionTool = (tool: ToolId) => SELECTION_TOOLS.includes(tool);
 /** Tools that write pixels into the active raster layer. */
