@@ -118,11 +118,17 @@ const mixdownAudio = async (options = {}) => {
     const end = Number(range.end);
     if (!Number.isFinite(end) || end <= start) throw new Error('mixdownAudio: range.end muss nach range.start liegen.');
 
-    const clips = Array.isArray(project.timelineClips) ? project.timelineClips : [];
+    const allClips = Array.isArray(project.timelineClips) ? project.timelineClips : [];
     const tracks = Array.isArray(project.timelineTracks) ? project.timelineTracks : [];
     const media = Array.isArray(project.mediaItems) ? project.mediaItems : [];
     const ffmpegPath = options.ffmpegPath || resolveFfmpegPath();
     const warnings = [];
+    // Speed-ramped clips: their own audio is muted in the mix (picture-only ramp). The
+    // pitch-preserving ramp audio exists in the direct export graph, not in this sample mixer.
+    const clips = allClips.filter((clip) => !(clip && clip.speedRamp && Array.isArray(clip.speedRamp.points) && clip.speedRamp.points.length > 0));
+    if (allClips.some((clip) => clip?.speedRamp?.audio === 'pitch')) {
+        warnings.push('Speed-Ramp-Ton (Tonhöhe erhalten) ist im Sound-Mixdown stumm; nutze den Export ohne Sound-Mix für mitgezogenen Ton.');
+    }
 
     // decode only what the range needs, ±0.5 s for interpolation and fades
     const sources = new Map();

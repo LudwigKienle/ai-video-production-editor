@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import SpeedRampEditor from './SpeedRampEditor';
+import { clipLocalSourceTime, type SpeedRamp } from '../playback/speedRamp';
 import { ClipEffectLayer, ClipFilters, LutId, TimelineClip, MediaItem, EffectType, TransitionType, KenBurnsConfig, Keyframe } from '../types';
 import { FunctionDeclaration } from '@google/genai';
 import AIAssistant from './AIAssistant';
@@ -18,6 +20,7 @@ interface InspectorPanelProps {
     onUpdateClipTransition: (clipId: string, transition: { type: TransitionType; duration: number } | null) => void;
     onUpdateTextConfig: (clipId: string, textConfig: TimelineClip['textConfig']) => void;
     onUpdateClipSpeed: (clipId: string, newSpeed: number) => void;
+    onUpdateClipSpeedRamp?: (clipId: string, ramp: SpeedRamp | null) => void;
     onUpdateClipTransform: (clipId: string, transform: TimelineClip['transform']) => void;
     onUpdateChromaKeyConfig: (clipId: string, chromaKeyConfig: TimelineClip['chromaKey']) => void;
     apiKeyReady: boolean;
@@ -372,7 +375,7 @@ const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
 
     const handleAddKeyframe = (property: Keyframe['property'], targetEffectId?: string) => {
         if (!selectedClip) return;
-        const localTime = (props.playheadPosition - selectedClip.start) * selectedClip.speed;
+        const localTime = clipLocalSourceTime(selectedClip, props.playheadPosition);
 
         if (localTime < 0 || localTime > selectedClip.duration) {
             alert("Playhead is outside the clip range.");
@@ -468,7 +471,9 @@ const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
 
         switch (activeTab) {
             case 'PROPERTIES': {
-                const displayDuration = (selectedMedia.type === 'video' ? (selectedMedia.duration || 5) : selectedClip.duration) / selectedClip.speed;
+                const displayDuration = selectedClip.speedRamp
+                    ? selectedClip.end - selectedClip.start
+                    : (selectedMedia.type === 'video' ? (selectedMedia.duration || 5) : selectedClip.duration) / selectedClip.speed;
                 return (
                     <div className="insp-body">
                         <div className="pk-card">
@@ -480,7 +485,7 @@ const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                             </dl>
                         </div>
                         <div className="pk-card">
-                            <SliderRow id="speed" label="Speed" value={selectedClip.speed} display={`${selectedClip.speed.toFixed(2)}×`} min={0.25} max={4} step={0.05} onChange={handleSpeedChange} onReset={() => handleSpeedChange(1)} />
+                            <SliderRow id="speed" label={selectedClip.speedRamp ? 'Speed (Ø, Ramp aktiv)' : 'Speed'} value={selectedClip.speed} display={`${selectedClip.speed.toFixed(2)}×`} min={0.25} max={4} step={0.05} disabled={Boolean(selectedClip.speedRamp)} onChange={handleSpeedChange} onReset={() => handleSpeedChange(1)} />
                             <label className="pk-field">
                                 <span>Blend</span>
                                 <select id="blendMode" value={selectedClip.blendMode || 'normal'} onChange={handleBlendModeChange}>
@@ -496,6 +501,14 @@ const InspectorPanel: React.FC<InspectorPanelProps> = (props) => {
                                 </select>
                             </label>
                         </div>
+                        {props.onUpdateClipSpeedRamp && (selectedMedia.type === 'video' || selectedMedia.type === 'audio') && (
+                            <SpeedRampEditor
+                                clip={selectedClip}
+                                mediaDuration={selectedMedia.duration}
+                                playheadPosition={props.playheadPosition}
+                                onApply={(ramp) => props.onUpdateClipSpeedRamp?.(selectedClip.id, ramp)}
+                            />
+                        )}
                     </div>
                 );
             }

@@ -238,11 +238,12 @@ const buildAtempoChain = (speed) => {
 
 /** Entries overlapping [start, end) — everything else cannot affect the output. */
 const filterEntriesForRange = (entries, range) => (Array.isArray(entries) ? entries : [])
-    .filter((entry) => !range || (entry.end > range.start && entry.start < range.end));
+    .filter((entry) => entry && (!range || (entry.end > range.start && entry.start < range.end)));
 
 /**
  * Audio mixdown graph. Each entry: { inputIndex, start, end, sourceIn, sourceOut, speed,
- * volume, volumeExpr? }. Times are timeline seconds; the result is trimmed to `range` and
+ * volume, volumeExpr?, rampChunks? }. `rampChunks` ([{ sourceIn, sourceOut, speed }], speed ramp
+ * with pitch preserved) plays consecutive source windows at their own tempo and concatenates them. Times are timeline seconds; the result is trimmed to `range` and
  * padded to exactly range.duration so it lines up with the picture.
  */
 const buildAudioGraph = ({ entries, range, sampleRate = 48000, channels = 2, outLabel = 'aout' }) => {
@@ -258,6 +259,25 @@ const buildAudioGraph = ({ entries, range, sampleRate = 48000, channels = 2, out
             ? `volume='${entry.volumeExpr}':eval=frame`
             : `volume=${fmt(clamp(Number(entry.volume ?? 1), 0, 4), 4)}`;
         const delayMs = Math.max(0, Math.round(entry.start * 1000));
+        if (Array.isArray(entry.rampChunks) && entry.rampChunks.length > 0) {
+            const chunks = entry.rampChunks;
+            const splitLabels = chunks.map((_, i) => `${label}r${i}`);
+            filters.push(`[${entry.inputIndex}:a]asplit=${chunks.length}${splitLabels.map((l) => `[${l}]`).join('')}`);
+            chunks.forEach((chunk, i) => {
+                filters.push(
+                    `[${splitLabels[i]}]atrim=start=${fmt(chunk.sourceIn)}:end=${fmt(chunk.sourceOut)},asetpts=PTS-STARTPTS,`
+                    + `${buildAtempoChain(chunk.speed).map((part) => `${part},`).join('')}`
+                    + `aresample=${sampleRate},aformat=sample_fmts=fltp:channel_layouts=${layout}[${label}c${i}]`,
+                );
+            });
+            filters.push(
+                `${chunks.map((_, i) => `[${label}c${i}]`).join('')}concat=n=${chunks.length}:v=0:a=1,`
+                + `atrim=duration=${fmt(visible)},${volume},`
+                + `adelay=${delayMs}:all=1[${label}]`,
+            );
+            labels.push(`[${label}]`);
+            return;
+        }
         filters.push(
             `[${entry.inputIndex}:a]`
             + `atrim=start=${fmt(entry.sourceIn)}:end=${fmt(entry.sourceOut)},asetpts=PTS-STARTPTS,`

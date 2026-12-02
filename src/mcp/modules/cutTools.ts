@@ -1,6 +1,6 @@
 /**
  * MCP tools: Cut page (smart edit buttons, trim editor, blade, quick
- * transitions, source tape). Project edits run the pure functions of
+ * transitions, source tape, speed ramps). Project edits run the pure functions of
  * `workspaces/cut-pro/editOps.ts` on the current timeline and write the result
  * with `setTimelineClips`; the page's viewer state (viewer mode, source clip,
  * In/Out marks, trim selection) is reached through live commands.
@@ -12,6 +12,8 @@ import {
     type EditResult, type PoolSort, type QuickTransition, type TrimTarget, type TrimTool,
 } from '../../workspaces/cut-pro/editOps.ts';
 import { editSourceFor } from '../../workspaces/cut-pro/cutState.ts';
+import { buildSpeedRampPreset, speedRampFromPoints, SPEED_RAMP_PRESETS, type SpeedRamp } from '../../playback/speedRamp.ts';
+import { applySpeedRampToTimeline } from '../../playback/speedRampTimeline.ts';
 import { invokeLiveCommand } from '../liveCommands.ts';
 import { numArg, registerStudioToolModule, str, type StudioToolContext, type StudioToolModule } from '../toolModules.ts';
 import type { MediaItem, TimelineClip, TimelineTrack } from '../../types';
@@ -287,6 +289,81 @@ export const CUT_TOOL_MODULE: StudioToolModule = {
                 },
             },
             handler: async (args, ctx) => ({ state: await invokeLiveCommand('cut.state.set', args, VIEWER_COMMAND_OPTIONS(ctx)) }),
+        },
+        {
+            name: 'cut_speed_ramp',
+            description: 'Speed ramp (time remapping) on a timeline clip, like Premiere/Resolve/CapCut. Either a preset ("ramp-in", "ramp-out", "montage", "hero", "bullet") over the clip\'s current source window, or points [{time, speed}] where time = seconds into the clip\'s source content after sourceIn at original speed (or pos 0..1 across it). Speeds 0.1–10, eased ("smooth", default) or "linear" between points; the curve sticks to the footage. fit "ripple" (default) changes the clip length and moves later clips on the SAME track only (SFX/music tracks stay); "keep" keeps the clip length and moves the source out point. audio "mute" (default) silences the clip\'s own sound while ramped, "pitch" makes it follow with pitch preserved. remove:true clears the ramp (back to 100 %). Preview, render cache and export use the same mapping (24p frame-accurate).',
+            writes: true,
+            parameters: {
+                type: 'object',
+                properties: {
+                    clipId: { type: 'string', description: 'Default: selected clip.' },
+                    preset: { type: 'string', enum: ['ramp-in', 'ramp-out', 'montage', 'hero', 'bullet'] },
+                    points: {
+                        type: 'array',
+                        description: 'Ramp points; each needs speed plus time (s after sourceIn) or pos (0..1).',
+                        items: { type: 'object', properties: { time: { type: 'number' }, pos: { type: 'number' }, speed: { type: 'number' } }, required: ['speed'] },
+                    },
+                    ease: { type: 'string', enum: ['smooth', 'linear'] },
+                    audio: { type: 'string', enum: ['mute', 'pitch'] },
+                    fit: { type: 'string', enum: ['ripple', 'keep'] },
+                    remove: { type: 'boolean' },
+                },
+            },
+            handler: (args, ctx) => {
+                const state = ctx.getState();
+                const clipId = typeof args.clipId === 'string' && args.clipId ? args.clipId : state.selectedClipId;
+                const clip = state.timelineClips.find((entry) => entry.id === clipId);
+                if (!clip) throw new Error(clipId ? `Clip ${clipId} not found.` : 'No clip selected; pass clipId.');
+                const media = state.mediaItems.find((entry) => entry.id === clip.mediaId);
+                if (media && media.type !== 'video' && media.type !== 'audio') throw new Error('Speed ramps need a video or audio clip.');
+                const previous = clip.speedRamp ?? null;
+                const options = {
+                    ease: args.ease === 'linear' ? 'linear' as const : args.ease === 'smooth' ? 'smooth' as const : previous?.ease ?? 'smooth',
+                    audio: args.audio === 'pitch' ? 'pitch' as const : args.audio === 'mute' ? 'mute' as const : previous?.audio ?? 'mute',
+                    fit: args.fit === 'keep' ? 'keep' as const : args.fit === 'ripple' ? 'ripple' as const : previous?.fit ?? 'ripple',
+                };
+                let ramp: SpeedRamp | null;
+                if (args.remove === true) {
+                    ramp = null;
+                } else if (typeof args.preset === 'string') {
+                    const preset = SPEED_RAMP_PRESETS.find((entry) => entry.id === args.preset);
+                    if (!preset) throw new Error(`Unknown preset ${String(args.preset)}.`);
+                    ramp = buildSpeedRampPreset(preset.id, clip.sourceIn ?? 0, clip.sourceOut ?? (clip.sourceIn ?? 0) + clip.duration, options);
+                } else if (Array.isArray(args.points) && args.points.length > 0) {
+                    const points = (args.points as Array<Record<string, unknown>>).map((point) => ({
+                        time: typeof point.time === 'number' ? point.time : undefined,
+                        pos: typeof point.pos === 'number' ? point.pos : undefined,
+                        speed: Number(point.speed),
+                    }));
+                    if (points.some((point) => !Number.isFinite(point.speed) || (point.time === undefined && point.pos === undefined))) {
+                        throw new Error('Every point needs a numeric speed and time or pos.');
+                    }
+                    ramp = speedRampFromPoints(clip, points, options);
+                    if (!ramp) throw new Error('No usable points.');
+                } else if (previous) {
+                    ramp = { ...previous, ...options };
+                } else {
+                    throw new Error('Pass preset, points or remove:true.');
+                }
+                const startsBefore = new Map(state.timelineClips.map((entry) => [entry.id, entry.start]));
+                const next = applySpeedRampToTimeline(state.timelineClips, clip.id, ramp, (mediaId) => state.mediaItems.find((entry) => entry.id === mediaId));
+                if (!next) throw new Error(`Clip ${clip.id} not found.`);
+                ctx.actions.setTimelineClips(next);
+                const updated = next.find((entry) => entry.id === clip.id)!;
+                return {
+                    clipId: clip.id,
+                    ramp: updated.speedRamp ?? null,
+                    start: updated.start,
+                    end: updated.end,
+                    timelineDuration: updated.end - updated.start,
+                    previousDuration: clip.end - clip.start,
+                    averageSpeed: updated.speed,
+                    sourceIn: updated.sourceIn,
+                    sourceOut: updated.sourceOut,
+                    rippledClips: next.filter((entry) => entry.id !== clip.id && entry.start !== startsBefore.get(entry.id)).map((entry) => entry.id),
+                };
+            },
         },
     ],
 };

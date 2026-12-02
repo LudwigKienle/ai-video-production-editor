@@ -5,6 +5,8 @@
  * reused by agents. All functions return new arrays; inputs are never mutated.
  */
 
+import { clipLocalSourceTime, clipSourceShift, hasSpeedRamp, type SpeedRamp } from '../../playback/speedRamp.ts';
+
 export type EditClip = {
     id: string;
     trackId: string;
@@ -15,6 +17,7 @@ export type EditClip = {
     sourceIn?: number;
     sourceOut?: number;
     keyframes?: Array<{ id: string; time: number }>;
+    speedRamp?: SpeedRamp;
 };
 
 export type EditTrack = { id: string; type: 'video' | 'audio'; isLocked: boolean; isTargeted?: boolean };
@@ -24,6 +27,13 @@ const EPS = 1e-6;
 const speedOf = (clip: EditClip) => Math.max(0.05, clip.speed || 1);
 const sourceInOf = (clip: EditClip) => clip.sourceIn ?? 0;
 const sourceOutOf = (clip: EditClip) => clip.sourceOut ?? (sourceInOf(clip) + (clip.end - clip.start) * speedOf(clip));
+/** Ramped clips keep their average speed in `speed` (see src/playback/speedRamp.ts). */
+const withRampSpeed = <T extends EditClip>(clip: T): T => {
+    if (!hasSpeedRamp(clip)) return clip;
+    const length = clip.end - clip.start;
+    const range = sourceOutOf(clip) - sourceInOf(clip);
+    return length > EPS && range > EPS ? { ...clip, speed: range / length } : clip;
+};
 
 /**
  * Splits a clip at sequence time `at`. Returns null when `at` is not strictly
@@ -32,13 +42,12 @@ const sourceOutOf = (clip: EditClip) => clip.sourceOut ?? (sourceInOf(clip) + (c
  */
 export function splitClipAt<T extends EditClip>(clip: T, at: number, rightId: string): [T, T] | null {
     if (!(at > clip.start + EPS && at < clip.end - EPS)) return null;
-    const speed = speedOf(clip);
     const sIn = sourceInOf(clip);
     const sOut = sourceOutOf(clip);
-    const sourceAt = sIn + (at - clip.start) * speed;
-    const offset = (at - clip.start) * speed;
-    const left: T = { ...clip, end: at, sourceIn: sIn, sourceOut: sourceAt, duration: sourceAt - sIn };
-    const right: T = { ...clip, id: rightId, start: at, sourceIn: sourceAt, sourceOut: sOut, duration: sOut - sourceAt };
+    const offset = clipLocalSourceTime(clip, at);
+    const sourceAt = sIn + offset;
+    const left: T = withRampSpeed({ ...clip, end: at, sourceIn: sIn, sourceOut: sourceAt, duration: sourceAt - sIn });
+    const right: T = withRampSpeed({ ...clip, id: rightId, start: at, sourceIn: sourceAt, sourceOut: sOut, duration: sOut - sourceAt });
     if (clip.keyframes) {
         left.keyframes = clip.keyframes.filter((frame) => frame.time <= offset + EPS);
         right.keyframes = clip.keyframes
@@ -50,14 +59,13 @@ export function splitClipAt<T extends EditClip>(clip: T, at: number, rightId: st
 
 /** Trims a clip so it only covers [from, to] of the sequence (subset of its own span). */
 function cropClip<T extends EditClip>(clip: T, from: number, to: number): T {
-    const speed = speedOf(clip);
     const sIn = sourceInOf(clip);
     const headCut = Math.max(0, from - clip.start);
-    const newIn = sIn + headCut * speed;
-    const newOut = newIn + (to - from) * speed;
-    const next: T = { ...clip, start: from, end: to, sourceIn: newIn, sourceOut: newOut, duration: newOut - newIn };
+    const newIn = clipSourceShift(clip, sIn, headCut);
+    const newOut = clipSourceShift(clip, newIn, to - from);
+    const next: T = withRampSpeed({ ...clip, start: from, end: to, sourceIn: newIn, sourceOut: newOut, duration: newOut - newIn });
     if (clip.keyframes && headCut > 0) {
-        const offset = headCut * speed;
+        const offset = newIn - sIn;
         next.keyframes = clip.keyframes.filter((frame) => frame.time >= offset - EPS).map((frame) => ({ ...frame, time: frame.time - offset }));
     }
     return next;

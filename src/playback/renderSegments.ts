@@ -112,7 +112,8 @@ const isLightLayer = (clip: TimelineClip) =>
     || Boolean(clip.textConfig)
     || Boolean(clip.kenBurns?.enabled)
     || Boolean(clip.blendMode && clip.blendMode !== 'normal')
-    || Math.abs((clip.speed || 1) - 1) > EPS;
+    || Math.abs((clip.speed || 1) - 1) > EPS
+    || Boolean(clip.speedRamp);
 
 export const classifyLayers = (layers: TimelineClip[], transitionActive: boolean): RenderNeed => {
     if (layers.some(isHeavyLayer) || layers.length >= 3) return 'heavy';

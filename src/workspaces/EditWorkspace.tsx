@@ -145,6 +145,8 @@ interface EditWorkspaceProps {
     onSnappingToggle: () => void;
     onSplitClip: (clipId: string, splitAt: number) => void;
     onUpdateClipSpeed: (clipId: string, newSpeed: number) => void;
+    /** Sets / removes a speed ramp; App recomputes timing and ripples the track. */
+    onUpdateClipSpeedRamp?: (clipId: string, ramp: import('../playback/speedRamp').SpeedRamp | null) => void;
     apiKeyReady: boolean;
     references: ReferenceItem[];
     setReferences: React.Dispatch<React.SetStateAction<ReferenceItem[]>>;

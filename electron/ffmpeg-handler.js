@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const delivery = require('./export-settings');
+// Shared with the renderer (preview, timeline, MCP) so export and preview map time identically.
+const speedRamp = require('../src/playback/speedRamp.ts');
 
 const execFileAsync = promisify(execFile);
 const ffmpegBinaryPath = ffmpegStatic ? ffmpegStatic.replace('app.asar', 'app.asar.unpacked') : 'ffmpeg';
@@ -903,8 +905,15 @@ const computeClipTiming = (clip, end, start) => {
     );
     const visibleDuration = Math.max(0.05, end - start);
     const sourceRange = Math.max(0.01, sourceOut - sourceIn);
+    const ramp = speedRamp.hasSpeedRamp(clip) ? speedRamp.normalizeSpeedRamp(clip.speedRamp) : null;
+    if (ramp) {
+        const rampClip = { ...clip, start, end, sourceIn, sourceOut, speedRamp: ramp };
+        const playbackDuration = speedRamp.clipPlaybackDuration(rampClip);
+        // `speed` = average, used by keyframe / Ken Burns expressions (approximation on ramps).
+        return { speed: sourceRange / Math.max(0.01, playbackDuration), sourceIn, sourceOut, visibleDuration, sourceRange, playbackDuration, rampClip };
+    }
     const playbackDuration = sourceRange / speed;
-    return { speed, sourceIn, sourceOut, visibleDuration, sourceRange, playbackDuration };
+    return { speed, sourceIn, sourceOut, visibleDuration, sourceRange, playbackDuration, rampClip: null };
 };
 
 /**
@@ -1079,7 +1088,7 @@ const buildTimelineCommand = ({ renderPlan, width, height, fps, outputPath, enco
     };
 
     (deliveryJob ? deliveryJob.visualEntries : renderPlan.visualEntries).forEach((entry, clipIndex) => {
-        const { clip, mediaItem, sourcePath, start, end, visibleDuration, sourceIn, sourceOut, sourceRange, speed, playbackDuration } = entry;
+        const { clip, mediaItem, sourcePath, start, end, visibleDuration, sourceIn, sourceOut, sourceRange, speed, playbackDuration, rampClip } = entry;
         const clipTag = `c${clipIndex}`;
         let currentLabel = `${clipTag}_fit`;
         let stepCounter = 0;
@@ -1095,10 +1104,16 @@ const buildTimelineCommand = ({ renderPlan, width, height, fps, outputPath, enco
             } else if (visibleDuration > playbackDuration + 0.001) {
                 durationFilters.push(`tpad=stop_mode=clone:stop_duration=${formatNumber(visibleDuration - playbackDuration, 5)}`);
             }
+            // Speed ramp: source-local T → timeline-local seconds, one knot per output frame.
+            const ptsFilter = rampClip
+                ? `setpts=PTS-STARTPTS,setpts='(${speedRamp.rampSetptsExpression(rampClip, fps, 400)})/TB',`
+                : `setpts=(PTS-STARTPTS)/${formatNumber(speed, 5)},`;
             complexFilter.push(
                 `[${inputIndex}:v]trim=start=${formatNumber(sourceIn, 5)}:end=${formatNumber(sourceOut, 5)},`
-                + `setpts=(PTS-STARTPTS)/${formatNumber(speed, 5)},`
-                + `fps=${fps},`
+                + ptsFilter
+                // Ramps: round=up keeps, per output frame, the last source frame at or before
+                // the mapped time — the frame a player shows at that moment (preview parity).
+                + (rampClip ? `fps=${fps}:round=up,` : `fps=${fps},`)
                 + `${durationFilters.length > 0 ? `${durationFilters.join(',')},` : ''}`
                 + `${fitFilter}[${currentLabel}]`,
             );
@@ -1321,6 +1336,23 @@ const resolveOverlayFontFile = () => (OVERLAY_FONT_CANDIDATES[process.platform] 
 
 const toAudioGraphEntry = (entry, inputIndex) => {
     const clip = entry.clip || {};
+    if (entry.rampClip) {
+        // Ramped clip audio: muted by default (SFX live on their own tracks), or chunked
+        // atempo so it follows the ramp with pitch preserved.
+        if (entry.rampClip.speedRamp.audio !== 'pitch') return null;
+        const volume = clip.volume !== undefined ? clamp(Number(clip.volume) || 0, 0, 1) : 1;
+        return {
+            inputIndex,
+            start: entry.start,
+            end: entry.end,
+            sourceIn: entry.sourceIn,
+            sourceOut: entry.sourceOut,
+            speed: entry.speed,
+            volume,
+            volumeExpr: null,
+            rampChunks: speedRamp.rampAudioChunks(entry.rampClip, 0.2),
+        };
+    }
     const volume = clip.volume !== undefined ? clamp(Number(clip.volume) || 0, 0, 1) : 1;
     const volumeKeyframes = (clip.keyframes || []).filter((frame) => frame?.property === 'volume');
     return {

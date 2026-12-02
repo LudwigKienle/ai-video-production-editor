@@ -1,0 +1,24 @@
+.speed-ramp { display: flex; flex-direction: column; gap: 0.45rem; }
+.speed-ramp__head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.speed-ramp__head strong { font-size: var(--fs-xs, 0.75rem); color: var(--app-text); }
+.speed-ramp__presets { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.speed-ramp__presets .pk-chip { cursor: pointer; }
+.speed-ramp__graph {
+    width: 100%;
+    height: 120px;
+    border-radius: 6px;
+    background: var(--edit-control-bg, rgb(255 255 255 / 0.04));
+    touch-action: none;
+    cursor: crosshair;
+}
+.speed-ramp__grid { stroke: var(--app-border, rgb(255 255 255 / 0.12)); stroke-width: 0.5; vector-effect: non-scaling-stroke; }
+.speed-ramp__grid--one { stroke: var(--app-muted, #9aa3b2); stroke-dasharray: 3 3; }
+.speed-ramp__label { fill: var(--app-muted, #9aa3b2); font-size: 7px; text-anchor: end; }
+.speed-ramp__curve { fill: none; stroke: var(--app-accent, #7aa2ff); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.speed-ramp__point { fill: var(--app-bg, #111); stroke: var(--app-accent, #7aa2ff); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: grab; }
+.speed-ramp__point:active { cursor: grabbing; }
+.speed-ramp__playhead { stroke: var(--app-warm, #ff8a4c); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.speed-ramp__options { display: grid; grid-template-columns: 1fr; gap: 0.3rem; }
+.clip-ramp-badge { display: inline-flex; align-items: center; gap: 2px; }
+.clip-ramp-spark { position: absolute; left: 0; right: 0; bottom: 2px; height: 14px; pointer-events: none; opacity: 0.85; }
+.clip-ramp-spark path { fill: none; stroke: var(--app-warm, #ff8a4c); stroke-width: 1.5; vector-effect: non-scaling-stroke; }

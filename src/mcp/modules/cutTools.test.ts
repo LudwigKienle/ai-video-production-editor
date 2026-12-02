@@ -129,3 +129,63 @@ test('viewer tools reach the mounted Cut page through live commands', async () =
         assert.equal((read.state as { sourceMediaId: string }).sourceMediaId, 'src');
     } finally { dispose(); mcp.dispose(); }
 });
+
+test('cut_speed_ramp sets presets and points, ripples only its track and can be removed', async () => {
+    const { ctx, state } = createTestContext({
+        mediaItems: [media('ma', 10), media('mb', 10), media('sfx', 3), media('still', 5, 'image')],
+        timelineClips: [
+            clip('a', 'ma', 0, 4),
+            clip('b', 'mb', 4, 8, { sourceIn: 1, sourceOut: 5 }),
+            clip('s', 'sfx', 3, 6, { trackId: 'a2' }),
+            clip('i', 'still', 8, 10),
+        ],
+        selectedClipId: 'a',
+    });
+    const mcp = await createMcpHarness(ctx);
+    try {
+        assert.ok(mcp.list().some((tool) => tool.name === 'cut_speed_ramp'));
+        const hero = await mcp.call('cut_speed_ramp', { preset: 'hero' });
+        assert.equal(hero.ok, true);
+        const a = state.timelineClips.find((entry) => entry.id === 'a')!;
+        assert.equal(a.speedRamp?.preset, 'hero');
+        assert.equal(a.speedRamp?.audio, 'mute');
+        const b = state.timelineClips.find((entry) => entry.id === 'b')!;
+        assert.ok(Math.abs(b.start - a.end) < 1e-9, 'next clip on V1 follows the new end');
+        assert.equal(state.timelineClips.find((entry) => entry.id === 's')!.start, 3, 'SFX track untouched');
+        assert.deepEqual(hero.rippledClips, ['b', 'i']);
+
+        const custom = await mcp.call('cut_speed_ramp', { clipId: 'a', points: [{ time: 0, speed: 1 }, { time: 2, speed: 0.5 }, { pos: 1, speed: 2 }], ease: 'linear', fit: 'keep', audio: 'pitch' });
+        assert.equal(custom.ok, true);
+        const a2 = state.timelineClips.find((entry) => entry.id === 'a')!;
+        assert.equal(a2.speedRamp?.points.length, 3);
+        assert.equal(a2.speedRamp?.ease, 'linear');
+        assert.equal(a2.speedRamp?.audio, 'pitch');
+        assert.ok(Math.abs((a2.end - a2.start) - (a.end - a.start)) < 1e-9, 'keep: clip length unchanged');
+
+        const removed = await mcp.call('cut_speed_ramp', { clipId: 'a', remove: true });
+        assert.equal(removed.ramp, null);
+        const a3 = state.timelineClips.find((entry) => entry.id === 'a')!;
+        assert.equal(a3.speedRamp, undefined);
+        assert.equal(a3.speed, 1);
+
+        assert.equal((await mcp.call('cut_speed_ramp', { clipId: 'i', preset: 'hero' })).ok, false, 'stills cannot be ramped');
+        assert.equal((await mcp.call('cut_speed_ramp', { clipId: 'a', points: [{ speed: 2 }] })).ok, false);
+    } finally { mcp.dispose(); }
+});
+
+test('blade through a ramped clip keeps both halves on the same curve', async () => {
+    const { ctx, state } = createTestContext({ mediaItems: [media('ma', 10)], timelineClips: [clip('a', 'ma', 0, 4)], selectedClipId: 'a' });
+    const mcp = await createMcpHarness(ctx);
+    try {
+        await mcp.call('cut_speed_ramp', { preset: 'montage' });
+        const before = state.timelineClips.find((entry) => entry.id === 'a')!;
+        const cutAt = before.start + (before.end - before.start) * 0.4;
+        await mcp.call('cut_blade', { at: cutAt });
+        const [left, right] = state.timelineClips.slice().sort((x, y) => x.start - y.start);
+        assert.ok(Math.abs(left.end - cutAt) < 1e-9 && Math.abs(right.start - cutAt) < 1e-9);
+        assert.ok(Math.abs(left.sourceOut! - right.sourceIn!) < 1e-9);
+        const { clipPlaybackDuration } = await import('../../playback/speedRamp.ts');
+        assert.ok(Math.abs(clipPlaybackDuration(left) - (left.end - left.start)) < 1e-6, 'left half length matches its ramp');
+        assert.ok(Math.abs(clipPlaybackDuration(right) - (right.end - right.start)) < 1e-6, 'right half length matches its ramp');
+    } finally { mcp.dispose(); }
+});

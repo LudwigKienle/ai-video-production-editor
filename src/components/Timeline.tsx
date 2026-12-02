@@ -23,6 +23,8 @@ import { resolveEditShortcut } from '../workspaces/edit-pro/editShortcuts';
 import TimecodeField from '../workspaces/edit-pro/TimecodeField';
 import { registerLiveCommands } from '../mcp/liveCommands';
 import { EDIT_LIVE } from '../mcp/modules/timelineTools';
+import { clipSourceShift, clipTimelineSpan, clipTimelineTimeAtLocal, hasSpeedRamp, sampleClipSpeedCurve } from '../playback/speedRamp';
+import './speedRamp.css';
 
 /** Editing tools of the pro layout's tool strip (see workspaces/edit-pro). */
 export type TimelineTool = 'selection' | 'trackForward' | 'ripple' | 'razor' | 'slip' | 'pen' | 'hand' | 'type';
@@ -278,6 +280,8 @@ const Timeline: React.FC<TimelineProps> = (props) => {
       sourceIn,
       sourceOut,
       duration: Math.max(MIN_CLIP_DURATION * speed, sourceOut - sourceIn),
+      // Ramped clips: `speed` mirrors the average so constant-speed code stays close.
+      ...(hasSpeedRamp(clip) && end - start > 0 ? { speed: Math.max(0.05, (sourceOut - sourceIn) / (end - start)) } : {}),
     };
   };
 
@@ -619,12 +623,11 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             const prevIndex = working.findIndex((clip) => clip.id === previous.id);
             if (prevIndex >= 0) {
               const prevClip = normalizeClip({ ...working[prevIndex] });
-              const prevSpeed = Math.max(0.05, prevClip.speed || 1);
               const prevSourceIn = prevClip.sourceIn ?? 0;
               const prevSourceOut = prevClip.sourceOut ?? (prevSourceIn + prevClip.duration);
               const prevMediaDuration = getMediaDuration(prevClip.mediaId, prevClip.duration || 5);
-              const prevTail = (prevMediaDuration - prevSourceOut) / prevSpeed;
-              const currentHead = sourceIn / speed;
+              const prevTail = clipTimelineSpan(prevClip, prevSourceOut, prevMediaDuration);
+              const currentHead = clipTimelineSpan(activeClip, 0, sourceIn);
 
               const minBoundary = Math.max(prevClip.start + MIN_CLIP_DURATION, initialClip.start - currentHead);
               const maxBoundary = Math.min(initialClip.end - MIN_CLIP_DURATION, initialClip.start + prevTail);
@@ -634,24 +637,23 @@ const Timeline: React.FC<TimelineProps> = (props) => {
               working[prevIndex] = normalizeClip({
                 ...prevClip,
                 end: boundary,
-                sourceOut: prevSourceOut + appliedDelta * prevSpeed,
+                sourceOut: clipSourceShift(prevClip, prevSourceOut, appliedDelta),
               });
 
               setActiveClip({
                 ...activeClip,
                 start: boundary,
-                sourceIn: sourceIn + appliedDelta * speed,
+                sourceIn: clipSourceShift(activeClip, sourceIn, appliedDelta),
               });
             }
           } else if (handle === 'end' && next) {
             const nextIndex = working.findIndex((clip) => clip.id === next.id);
             if (nextIndex >= 0) {
               const nextClip = normalizeClip({ ...working[nextIndex] });
-              const nextSpeed = Math.max(0.05, nextClip.speed || 1);
               const nextSourceIn = nextClip.sourceIn ?? 0;
               const nextSourceOut = nextClip.sourceOut ?? (nextSourceIn + nextClip.duration);
-              const currentTail = (mediaDuration - sourceOut) / speed;
-              const nextHead = nextSourceIn / nextSpeed;
+              const currentTail = clipTimelineSpan(activeClip, sourceOut, mediaDuration);
+              const nextHead = clipTimelineSpan(nextClip, 0, nextSourceIn);
 
               const minBoundary = Math.max(initialClip.start + MIN_CLIP_DURATION, initialClip.end - nextHead);
               const maxBoundary = Math.min(nextClip.end - MIN_CLIP_DURATION, initialClip.end + currentTail);
@@ -661,13 +663,13 @@ const Timeline: React.FC<TimelineProps> = (props) => {
               setActiveClip({
                 ...activeClip,
                 end: boundary,
-                sourceOut: sourceOut + appliedDelta * speed,
+                sourceOut: clipSourceShift(activeClip, sourceOut, appliedDelta),
               });
 
               working[nextIndex] = normalizeClip({
                 ...nextClip,
                 start: boundary,
-                sourceIn: nextSourceIn + appliedDelta * nextSpeed,
+                sourceIn: clipSourceShift(nextClip, nextSourceIn, appliedDelta),
               });
             }
           } else {
@@ -692,22 +694,20 @@ const Timeline: React.FC<TimelineProps> = (props) => {
 
           if (previous) {
             const prevClip = normalizeClip(previous);
-            const prevSpeed = Math.max(0.05, prevClip.speed || 1);
             const prevSourceIn = prevClip.sourceIn ?? 0;
             const prevSourceOut = prevClip.sourceOut ?? (prevSourceIn + prevClip.duration);
             const prevMediaDuration = getMediaDuration(prevClip.mediaId, prevClip.duration || 5);
             const prevShrink = prevClip.end - (prevClip.start + MIN_CLIP_DURATION);
-            const prevTail = (prevMediaDuration - prevSourceOut) / prevSpeed;
+            const prevTail = clipTimelineSpan(prevClip, prevSourceOut, prevMediaDuration);
             minDelta = Math.max(minDelta, -prevShrink);
             maxDelta = Math.min(maxDelta, prevTail);
           }
 
           if (next) {
             const nextClip = normalizeClip(next);
-            const nextSpeed = Math.max(0.05, nextClip.speed || 1);
             const nextSourceIn = nextClip.sourceIn ?? 0;
             const nextShrink = nextClip.end - (nextClip.start + MIN_CLIP_DURATION);
-            const nextExpand = nextSourceIn / nextSpeed;
+            const nextExpand = clipTimelineSpan(nextClip, 0, nextSourceIn);
             maxDelta = Math.min(maxDelta, nextShrink);
             minDelta = Math.max(minDelta, -nextExpand);
           }
@@ -723,13 +723,12 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             const prevIndex = working.findIndex((clip) => clip.id === previous.id);
             if (prevIndex >= 0) {
               const prevClip = normalizeClip({ ...working[prevIndex] });
-              const prevSpeed = Math.max(0.05, prevClip.speed || 1);
               const prevSourceIn = prevClip.sourceIn ?? 0;
               const prevSourceOut = prevClip.sourceOut ?? (prevSourceIn + prevClip.duration);
               working[prevIndex] = normalizeClip({
                 ...prevClip,
                 end: initialClip.start + appliedDelta,
-                sourceOut: prevSourceOut + appliedDelta * prevSpeed,
+                sourceOut: clipSourceShift(prevClip, prevSourceOut, appliedDelta),
               });
             }
           }
@@ -738,12 +737,11 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             const nextIndex = working.findIndex((clip) => clip.id === next.id);
             if (nextIndex >= 0) {
               const nextClip = normalizeClip({ ...working[nextIndex] });
-              const nextSpeed = Math.max(0.05, nextClip.speed || 1);
               const nextSourceIn = nextClip.sourceIn ?? 0;
               working[nextIndex] = normalizeClip({
                 ...nextClip,
                 start: initialClip.end + appliedDelta,
-                sourceIn: nextSourceIn + appliedDelta * nextSpeed,
+                sourceIn: clipSourceShift(nextClip, nextSourceIn, appliedDelta),
               });
             }
           }
@@ -752,14 +750,14 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           return;
         } else if (mode === 'ripple') {
           if (handle === 'start') {
-            const minBySource = initialClip.start - sourceIn / speed;
+            const minBySource = initialClip.start - clipTimelineSpan(activeClip, 0, sourceIn);
             const maxByDuration = initialClip.end - MIN_CLIP_DURATION;
             const proposedStart = clamp(initialClip.start + deltaTime, minBySource, maxByDuration);
             const appliedDelta = proposedStart - initialClip.start;
             setActiveClip({
               ...activeClip,
               start: proposedStart,
-              sourceIn: sourceIn + appliedDelta * speed,
+              sourceIn: clipSourceShift(activeClip, sourceIn, appliedDelta),
             });
 
             working.forEach((clip, index) => {
@@ -774,7 +772,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
               }
             });
           } else {
-            const maxBySource = initialClip.end + (mediaDuration - sourceOut) / speed;
+            const maxBySource = initialClip.end + clipTimelineSpan(activeClip, sourceOut, mediaDuration);
             const minByDuration = initialClip.start + MIN_CLIP_DURATION;
             const proposedEnd = clamp(initialClip.end + deltaTime, minByDuration, maxBySource);
             const appliedDelta = proposedEnd - initialClip.end;
@@ -782,7 +780,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             setActiveClip({
               ...activeClip,
               end: proposedEnd,
-              sourceOut: sourceOut + appliedDelta * speed,
+              sourceOut: clipSourceShift(activeClip, sourceOut, appliedDelta),
             });
 
             working.forEach((clip, index) => {
@@ -800,25 +798,25 @@ const Timeline: React.FC<TimelineProps> = (props) => {
         } else {
           if (handle === 'start') {
             const minByNeighbor = previous ? previous.end : 0;
-            const minBySource = initialClip.start - sourceIn / speed;
+            const minBySource = initialClip.start - clipTimelineSpan(activeClip, 0, sourceIn);
             const maxByDuration = initialClip.end - MIN_CLIP_DURATION;
             const proposedStart = clamp(initialClip.start + deltaTime, Math.max(minByNeighbor, minBySource), maxByDuration);
             const appliedDelta = proposedStart - initialClip.start;
             setActiveClip({
               ...activeClip,
               start: proposedStart,
-              sourceIn: sourceIn + appliedDelta * speed,
+              sourceIn: clipSourceShift(activeClip, sourceIn, appliedDelta),
             });
           } else {
             const maxByNeighbor = next ? next.start : Number.POSITIVE_INFINITY;
-            const maxBySource = initialClip.end + (mediaDuration - sourceOut) / speed;
+            const maxBySource = initialClip.end + clipTimelineSpan(activeClip, sourceOut, mediaDuration);
             const minByDuration = initialClip.start + MIN_CLIP_DURATION;
             const proposedEnd = clamp(initialClip.end + deltaTime, minByDuration, Math.min(maxByNeighbor, maxBySource));
             const appliedDelta = proposedEnd - initialClip.end;
             setActiveClip({
               ...activeClip,
               end: proposedEnd,
-              sourceOut: sourceOut + appliedDelta * speed,
+              sourceOut: clipSourceShift(activeClip, sourceOut, appliedDelta),
             });
           }
         }
@@ -1682,7 +1680,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
                       const timelineDuration = Math.max(MIN_CLIP_DURATION, clip.end - clip.start);
                       const keyframeMarkers = (clip.keyframes || [])
                         .map((frame) => {
-                          const timelineOffset = frame.time / Math.max(0.05, clip.speed || 1);
+                          const timelineOffset = clipTimelineTimeAtLocal(clip, frame.time) - clip.start;
                           const ratio = timelineOffset / timelineDuration;
                           if (!Number.isFinite(ratio) || ratio < 0 || ratio > 1) return null;
                           return { id: frame.id, leftPct: ratio * 100, color: KEYFRAME_MARKER_COLORS[frame.property] || '#94a3b8' };
@@ -1690,7 +1688,19 @@ const Timeline: React.FC<TimelineProps> = (props) => {
                         .filter(Boolean) as Array<{ id: string; leftPct: number; color: string }>;
                       const kind = media.type === 'audio' ? 'audio' : media.type === 'image' ? 'image' : clip.textConfig ? 'title' : 'video';
                       const showLabel = clipWidth > 56;
-                      const speedLabel = clip.speed && Math.abs(clip.speed - 1) > 0.01 ? `${clip.speed.toFixed(2)}×` : null;
+                      const ramped = hasSpeedRamp(clip);
+                      const speedLabel = ramped
+                        ? `Ramp Ø${(clip.speed || 1).toFixed(2)}×`
+                        : clip.speed && Math.abs(clip.speed - 1) > 0.01 ? `${clip.speed.toFixed(2)}×` : null;
+                      // Speed curve over the clip's timeline span (log scale 0.1×–10×).
+                      const rampSpark = ramped && clipWidth > 24
+                        ? sampleClipSpeedCurve(clip, Math.min(64, Math.max(8, Math.round(clipWidth / 6))))
+                          .map((point, index, all) => {
+                            const x = (point.t / Math.max(0.001, all[all.length - 1].t)) * 100;
+                            const y = 14 - ((Math.log10(point.speed) + 1) / 2) * 14;
+                            return `${index === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`;
+                          }).join(' ')
+                        : null;
 
                       return (
                         <div
@@ -1749,6 +1759,11 @@ const Timeline: React.FC<TimelineProps> = (props) => {
                             )}
                           </div>
                           <div className="tl-clip__scrim" />
+                          {rampSpark && (
+                            <svg className="clip-ramp-spark" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true">
+                              <path d={rampSpark} />
+                            </svg>
+                          )}
                           {showLabel && (
                             <div className="tl-clip__label">
                               <span className="tl-clip__name">{clip.textConfig?.content || media.name}</span>

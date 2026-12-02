@@ -225,3 +225,68 @@ test('keyframe "hold" is a step and clip rotation renders about the centre', { s
     const classic = await renderTimeline(dir, rotated, { ...baseSettings, filename: 'rot-classic.mp4' });
     assert.match(probe(classic), /Video: h264/);
 });
+
+// Speed ramp: every exported 24p frame must show the source frame the shared time mapping
+// (src/playback/speedRamp.ts) predicts. The fixture encodes the source frame number in the luma.
+test('speed ramp export is frame-accurate at 24p and keeps ramp audio in sync', { skip: !hasFfmpeg, timeout: 120000 }, async () => {
+    const speedRamp = require('../src/playback/speedRamp.ts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avpe-ramp-'));
+    fixtures.push(dir);
+    fs.mkdirSync(path.join(dir, 'media'));
+    const src = path.join(dir, 'media', 'counter.mp4');
+    // 5 s at 24 fps, luma rises 1.6 per frame, plus a tone for the audio check.
+    run(['-f', 'lavfi', '-i', "nullsrc=s=64x64:r=24:d=5,geq=lum='16+1.6*N':cb=128:cr=128",
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:d=5', '-shortest',
+        '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv420p', '-g', '1', '-c:a', 'aac', src]);
+    const base = { id: 'r1', mediaId: 'v1', trackId: 'tv', start: 0, end: 5, duration: 5, speed: 1, sourceIn: 0, sourceOut: 5, effect: null };
+    const ramp = speedRamp.buildSpeedRampPreset('hero', 0, 5, { audio: 'pitch' });
+    const clip = speedRamp.applySpeedRamp(base, ramp, { mediaDuration: 5 });
+    const project = {
+        mediaItems: [{ id: 'v1', name: 'Counter', type: 'video', url: '', path: 'media/counter.mp4' }],
+        timelineTracks: [{ id: 'tv', type: 'video', name: 'V1' }],
+        timelineClips: [clip],
+    };
+    const settings = { ...baseSettings, width: 64, height: 64, fps: 24, bitrateKbps: 4000 };
+
+    const out = await renderTimeline(dir, project, { ...settings, filename: 'ramp.mp4' });
+    const frameSize = 64 * 64;
+    const grayFrames = (file) => {
+        const raw = execFileSync(ffmpegStatic, ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 64 * 1024 * 1024 });
+        const means = [];
+        for (let k = 0; k + frameSize <= raw.length; k += frameSize) {
+            let sum = 0;
+            for (let y = 24; y < 40; y += 1) for (let x = 24; x < 40; x += 1) sum += raw[k + y * 64 + x];
+            means.push(sum / 256);
+        }
+        return means;
+    };
+    // Calibrate luma → source frame number on the decoded source itself.
+    const sourceMeans = grayFrames(src);
+    const sourceFrameOf = (mean) => {
+        let best = 0;
+        sourceMeans.forEach((value, index) => { if (Math.abs(value - mean) < Math.abs(sourceMeans[best] - mean)) best = index; });
+        return best;
+    };
+    const outMeans = grayFrames(out);
+    const expectedFrames = Math.round((clip.end - clip.start) * 24);
+    assert.ok(Math.abs(outMeans.length - expectedFrames) <= 1, `frames ${outMeans.length} vs ${expectedFrames}`);
+    let worst = 0;
+    for (let k = 0; k < Math.min(outMeans.length, expectedFrames) - 1; k += 1) {
+        const shown = sourceFrameOf(outMeans[k]);
+        const expected = speedRamp.clipSourceTimeAt(clip, k / 24) * 24;
+        if (process.env.RAMP_DEBUG) console.log(k, shown, expected.toFixed(2));
+        // A player shows the last frame at or before the mapped time: floor, never ahead.
+        assert.ok(shown <= expected + 1e-3 && shown > expected - 1, `frame ${k}: shows ${shown}, mapping says ${expected.toFixed(3)}`);
+        worst = Math.max(worst, Math.abs(shown - expected));
+    }
+    assert.ok(worst < 1, `worst frame error ${worst}`);
+
+    const withAudio = await renderTimeline(dir, project, {
+        ...settings,
+        filename: 'ramp-audio.mp4',
+        delivery: { outputKind: 'video', audio: { enabled: true, codec: 'aac', sampleRate: 48000, channels: 2, bitrateKbps: 128 } },
+    });
+    const info = probe(withAudio);
+    assert.match(info, /Audio: aac/);
+    assert.ok(Math.abs(durationOf(info) - (clip.end - clip.start)) < 0.15, `duration ${durationOf(info)}`);
+});

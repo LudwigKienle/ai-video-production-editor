@@ -11,6 +11,8 @@
  * `onBatchUpdateClips` and to the MCP tools.
  */
 
+import { clipLocalSourceTime, clipSourceShift, clipTimelineSpan, hasSpeedRamp, type SpeedRamp } from '../../playback/speedRamp.ts';
+
 export type CutClip = {
     id: string;
     mediaId: string;
@@ -24,6 +26,8 @@ export type CutClip = {
     transform?: { scale: number; opacity: number; position: { x: number; y: number }; rotation?: number };
     transitionOut?: { type: string; duration: number };
     keyframes?: Array<{ id: string; time: number }>;
+    /** Variable speed over source time (src/playback/speedRamp.ts); edge maths below go through it. */
+    speedRamp?: SpeedRamp;
 };
 
 export type CutTrack = { id: string; type: 'video' | 'audio'; isLocked: boolean; isTargeted?: boolean };
@@ -59,6 +63,17 @@ export const speedOf = (clip: CutClip) => Math.max(0.05, clip.speed || 1);
 export const sourceInOf = (clip: CutClip) => Math.max(0, clip.sourceIn ?? 0);
 export const sourceOutOf = (clip: CutClip) => clip.sourceOut ?? (sourceInOf(clip) + (clip.end - clip.start) * speedOf(clip));
 export const lengthOf = (clip: CutClip) => Math.max(0, clip.end - clip.start);
+/** Source time after moving from `from` by `delta` sequence seconds (constant speed or ramp). */
+const shiftSource = (clip: CutClip, from: number, delta: number) => clipSourceShift(clip, from, delta);
+/** Sequence seconds that source [s0, s1] of the clip occupies. */
+const spanOf = (clip: CutClip, s0: number, s1: number) => clipTimelineSpan(clip, s0, s1);
+/** Ramped clips keep their average speed in `speed` for code that only knows constant speed. */
+const withRampSpeed = <T extends CutClip>(clip: T): T => {
+    if (!hasSpeedRamp(clip)) return clip;
+    const length = clip.end - clip.start;
+    const range = sourceOutOf(clip) - sourceInOf(clip);
+    return length > EPS && range > EPS ? { ...clip, speed: range / length } : clip;
+};
 export const sourceLength = (source: EditSource) => Math.max(MIN_CLIP_LENGTH, source.sourceOut - source.sourceIn);
 
 const clamp = (value: number, min: number, max: number) => (min > max ? min : Math.max(min, Math.min(max, value)));
@@ -190,13 +205,12 @@ const shiftKeyframes = <T extends CutClip>(clip: T, sourceOffset: number): T => 
 /** Splits a clip at sequence time `at`. Null when `at` is not strictly inside. Keyframes follow their half. */
 export function splitClip<T extends CutClip>(clip: T, at: number, rightId: string): [T, T] | null {
     if (!(at > clip.start + EPS && at < clip.end - EPS)) return null;
-    const speed = speedOf(clip);
     const sIn = sourceInOf(clip);
     const sOut = sourceOutOf(clip);
-    const offset = (at - clip.start) * speed;
+    const offset = clipLocalSourceTime(clip, at);
     const sourceAt = sIn + offset;
-    const left: T = { ...clip, end: at, sourceIn: sIn, sourceOut: sourceAt, duration: sourceAt - sIn };
-    const right: T = { ...clip, id: rightId, start: at, sourceIn: sourceAt, sourceOut: sOut, duration: sOut - sourceAt };
+    const left: T = withRampSpeed({ ...clip, end: at, sourceIn: sIn, sourceOut: sourceAt, duration: sourceAt - sIn });
+    const right: T = withRampSpeed({ ...clip, id: rightId, start: at, sourceIn: sourceAt, sourceOut: sOut, duration: sOut - sourceAt });
     delete (left as CutClip).transitionOut;
     if (clip.keyframes) {
         left.keyframes = clip.keyframes.filter((frame) => frame.time <= offset + EPS);
@@ -207,11 +221,10 @@ export function splitClip<T extends CutClip>(clip: T, at: number, rightId: strin
 
 /** Restricts a clip to the sequence range [from, to] (subset of its span). */
 export function cropClip<T extends CutClip>(clip: T, from: number, to: number): T {
-    const speed = speedOf(clip);
     const head = Math.max(0, from - clip.start);
-    const sIn = sourceInOf(clip) + head * speed;
-    const sOut = sIn + (to - from) * speed;
-    return shiftKeyframes({ ...clip, start: from, end: to, sourceIn: sIn, sourceOut: sOut, duration: sOut - sIn }, head * speed);
+    const sIn = shiftSource(clip, sourceInOf(clip), head);
+    const sOut = shiftSource(clip, sIn, to - from);
+    return withRampSpeed(shiftKeyframes({ ...clip, start: from, end: to, sourceIn: sIn, sourceOut: sOut, duration: sOut - sIn }, sIn - sourceInOf(clip)));
 }
 
 /** Clears [start, end) on a track (overwrite semantics): overlapping clips are cropped, split or removed. */
@@ -396,9 +409,12 @@ export function bladeAt<T extends CutClip>(clips: T[], tracks: CutTrack[], at: n
 /* ─── Trims (all deltas in sequence seconds; results are clamped to media length and neighbours) ─── */
 
 /** Head handle in sequence seconds; stills (infinite media length) can always grow at the head. */
-const headRoom = (clip: CutClip, lookup: MediaLength) => (safeLength(lookup, clip.mediaId) === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : sourceInOf(clip) / speedOf(clip));
+const headRoom = (clip: CutClip, lookup: MediaLength) => (safeLength(lookup, clip.mediaId) === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : spanOf(clip, 0, sourceInOf(clip)));
 
-const replace = <T extends CutClip>(clips: T[], updates: Map<string, T>) => clips.map((clip) => updates.get(clip.id) || clip);
+const replace = <T extends CutClip>(clips: T[], updates: Map<string, T>) => clips.map((clip) => {
+    const update = updates.get(clip.id);
+    return update ? withRampSpeed(update) : clip;
+});
 
 const shiftTrackAfter = <T extends CutClip>(clips: T[], trackId: string, from: number, delta: number, skip: Set<string>) =>
     clips.map((clip) => (clip.trackId !== trackId || skip.has(clip.id) || clip.start < from - 1e-3 ? clip : { ...clip, start: clip.start + delta, end: clip.end + delta }));
@@ -407,12 +423,11 @@ const shiftTrackAfter = <T extends CutClip>(clips: T[], trackId: string, from: n
 export function rippleTrimOut<T extends CutClip>(clips: T[], clipId: string, delta: number, mediaLength: MediaLength, minLength = MIN_CLIP_LENGTH): TrimResult<T> {
     const clip = clips.find((entry) => entry.id === clipId);
     if (!clip) return { clips, applied: 0 };
-    const speed = speedOf(clip);
     const sOut = sourceOutOf(clip);
     const limit = safeLength(mediaLength, clip.mediaId);
-    const applied = clamp(delta, -(lengthOf(clip) - minLength), (limit - sOut) / speed);
+    const applied = clamp(delta, -(lengthOf(clip) - minLength), limit === Number.POSITIVE_INFINITY ? limit : spanOf(clip, sOut, limit));
     if (Math.abs(applied) < EPS) return { clips, applied: 0 };
-    const nextSourceOut = sOut + applied * speed;
+    const nextSourceOut = shiftSource(clip, sOut, applied);
     const updated: T = { ...clip, end: clip.end + applied, sourceOut: nextSourceOut, duration: nextSourceOut - sourceInOf(clip) };
     const shifted = shiftTrackAfter(clips, clip.trackId, clip.end, applied, new Set([clip.id]));
     return { clips: replace(shifted, new Map([[clip.id, updated]])), applied };
@@ -422,12 +437,11 @@ export function rippleTrimOut<T extends CutClip>(clips: T[], clipId: string, del
 export function rippleTrimIn<T extends CutClip>(clips: T[], clipId: string, delta: number, mediaLength: MediaLength, minLength = MIN_CLIP_LENGTH): TrimResult<T> {
     const clip = clips.find((entry) => entry.id === clipId);
     if (!clip) return { clips, applied: 0 };
-    const speed = speedOf(clip);
     const sIn = sourceInOf(clip);
     const applied = clamp(delta, -headRoom(clip, mediaLength), lengthOf(clip) - minLength);
     if (Math.abs(applied) < EPS) return { clips, applied: 0 };
-    const nextSourceIn = Math.max(0, sIn + applied * speed);
-    const updated: T = shiftKeyframes({ ...clip, end: clip.end - applied, sourceIn: nextSourceIn, duration: sourceOutOf(clip) - nextSourceIn }, applied * speed);
+    const nextSourceIn = Math.max(0, shiftSource(clip, sIn, applied));
+    const updated: T = shiftKeyframes({ ...clip, end: clip.end - applied, sourceIn: nextSourceIn, duration: sourceOutOf(clip) - nextSourceIn }, nextSourceIn - sIn);
     const shifted = shiftTrackAfter(clips, clip.trackId, clip.end, -applied, new Set([clip.id]));
     return { clips: replace(shifted, new Map([[clip.id, updated]])), applied };
 }
@@ -436,22 +450,22 @@ export function rippleTrimIn<T extends CutClip>(clips: T[], clipId: string, delt
 export function trimEdge<T extends CutClip>(clips: T[], clipId: string, edge: 'in' | 'out', delta: number, mediaLength: MediaLength, minLength = MIN_CLIP_LENGTH): TrimResult<T> {
     const clip = clips.find((entry) => entry.id === clipId);
     if (!clip) return { clips, applied: 0 };
-    const speed = speedOf(clip);
     const { before, after } = neighbours(clips, clip);
     if (edge === 'out') {
         const sOut = sourceOutOf(clip);
         const roomRight = after ? after.start - clip.end : Number.POSITIVE_INFINITY;
-        const applied = clamp(delta, -(lengthOf(clip) - minLength), Math.min(roomRight, (safeLength(mediaLength, clip.mediaId) - sOut) / speed));
+        const limit = safeLength(mediaLength, clip.mediaId);
+        const applied = clamp(delta, -(lengthOf(clip) - minLength), Math.min(roomRight, limit === Number.POSITIVE_INFINITY ? limit : spanOf(clip, sOut, limit)));
         if (Math.abs(applied) < EPS) return { clips, applied: 0 };
-        const nextOut = sOut + applied * speed;
+        const nextOut = shiftSource(clip, sOut, applied);
         return { clips: replace(clips, new Map([[clip.id, { ...clip, end: clip.end + applied, sourceOut: nextOut, duration: nextOut - sourceInOf(clip) }]])), applied };
     }
     const sIn = sourceInOf(clip);
     const roomLeft = clip.start - (before ? before.end : 0);
     const applied = clamp(delta, -Math.min(roomLeft, headRoom(clip, mediaLength)), lengthOf(clip) - minLength);
     if (Math.abs(applied) < EPS) return { clips, applied: 0 };
-    const nextIn = Math.max(0, sIn + applied * speed);
-    const updated = shiftKeyframes({ ...clip, start: clip.start + applied, sourceIn: nextIn, duration: sourceOutOf(clip) - nextIn }, applied * speed);
+    const nextIn = Math.max(0, shiftSource(clip, sIn, applied));
+    const updated = shiftKeyframes({ ...clip, start: clip.start + applied, sourceIn: nextIn, duration: sourceOutOf(clip) - nextIn }, nextIn - sIn);
     return { clips: replace(clips, new Map([[clip.id, updated]])), applied };
 }
 
@@ -462,19 +476,18 @@ export function rollEdit<T extends CutClip>(clips: T[], outgoingId: string | nul
     if (!outgoing && !incoming) return { clips, applied: 0 };
     if (!outgoing) return trimEdge(clips, incoming!.id, 'in', delta, mediaLength, minLength);
     if (!incoming) return trimEdge(clips, outgoing.id, 'out', delta, mediaLength, minLength);
-    const sA = speedOf(outgoing);
-    const sB = speedOf(incoming);
     const outA = sourceOutOf(outgoing);
     const inB = sourceInOf(incoming);
+    const limitA = safeLength(mediaLength, outgoing.mediaId);
     const min = Math.max(-(lengthOf(outgoing) - minLength), -headRoom(incoming, mediaLength));
-    const max = Math.min((safeLength(mediaLength, outgoing.mediaId) - outA) / sA, lengthOf(incoming) - minLength);
+    const max = Math.min(limitA === Number.POSITIVE_INFINITY ? limitA : spanOf(outgoing, outA, limitA), lengthOf(incoming) - minLength);
     const applied = clamp(delta, min, max);
     if (Math.abs(applied) < EPS) return { clips, applied: 0 };
-    const nextOutA = outA + applied * sA;
-    const nextInB = Math.max(0, inB + applied * sB);
+    const nextOutA = shiftSource(outgoing, outA, applied);
+    const nextInB = Math.max(0, shiftSource(incoming, inB, applied));
     const updates = new Map<string, T>([
         [outgoing.id, { ...outgoing, end: outgoing.end + applied, sourceOut: nextOutA, duration: nextOutA - sourceInOf(outgoing) }],
-        [incoming.id, shiftKeyframes({ ...incoming, start: incoming.start + applied, sourceIn: nextInB, duration: sourceOutOf(incoming) - nextInB }, applied * sB)],
+        [incoming.id, shiftKeyframes({ ...incoming, start: incoming.start + applied, sourceIn: nextInB, duration: sourceOutOf(incoming) - nextInB }, nextInB - inB)],
     ]);
     return { clips: replace(clips, updates), applied };
 }
@@ -483,12 +496,15 @@ export function rollEdit<T extends CutClip>(clips: T[], outgoingId: string | nul
 export function slipClip<T extends CutClip>(clips: T[], clipId: string, delta: number, mediaLength: MediaLength): TrimResult<T> {
     const clip = clips.find((entry) => entry.id === clipId);
     if (!clip) return { clips, applied: 0 };
-    const speed = speedOf(clip);
     const sIn = sourceInOf(clip);
     const sOut = sourceOutOf(clip);
-    const applied = clamp(delta, -sIn / speed, (safeLength(mediaLength, clip.mediaId) - sOut) / speed);
+    const limit = safeLength(mediaLength, clip.mediaId);
+    const applied = clamp(delta, -spanOf(clip, 0, sIn), limit === Number.POSITIVE_INFINITY ? limit : spanOf(clip, sOut, limit));
     if (Math.abs(applied) < EPS) return { clips, applied: 0 };
-    const updated = { ...clip, sourceIn: sIn + applied * speed, sourceOut: sOut + applied * speed };
+    // Same place and length; with a ramp the source window is re-solved for the same length.
+    const nextIn = Math.max(0, shiftSource(clip, sIn, applied));
+    const nextOut = hasSpeedRamp(clip) ? Math.min(limit, shiftSource(clip, nextIn, lengthOf(clip))) : sOut + (nextIn - sIn);
+    const updated = { ...clip, sourceIn: nextIn, sourceOut: nextOut };
     return { clips: replace(clips, new Map([[clip.id, updated]])), applied };
 }
 
@@ -500,17 +516,15 @@ export function slideClip<T extends CutClip>(clips: T[], clipId: string, delta: 
     let min = -clip.start;
     let max = Number.POSITIVE_INFINITY;
     if (adjacentBefore) {
-        const sP = speedOf(adjacentBefore);
+        const limitP = safeLength(mediaLength, adjacentBefore.mediaId);
         min = Math.max(min, -(lengthOf(adjacentBefore) - minLength));
-        max = Math.min(max, (safeLength(mediaLength, adjacentBefore.mediaId) - sourceOutOf(adjacentBefore)) / sP);
+        max = Math.min(max, limitP === Number.POSITIVE_INFINITY ? limitP : spanOf(adjacentBefore, sourceOutOf(adjacentBefore), limitP));
     } else if (before) {
         min = Math.max(min, before.end - clip.start);
     }
     if (adjacentAfter) {
-        const sN = speedOf(adjacentAfter);
         max = Math.min(max, lengthOf(adjacentAfter) - minLength);
         min = Math.max(min, -headRoom(adjacentAfter, mediaLength));
-        void sN;
     } else if (after) {
         max = Math.min(max, after.start - clip.end);
     }
@@ -518,13 +532,13 @@ export function slideClip<T extends CutClip>(clips: T[], clipId: string, delta: 
     if (Math.abs(applied) < EPS) return { clips, applied: 0 };
     const updates = new Map<string, T>([[clip.id, { ...clip, start: clip.start + applied, end: clip.end + applied }]]);
     if (adjacentBefore) {
-        const nextOut = sourceOutOf(adjacentBefore) + applied * speedOf(adjacentBefore);
+        const nextOut = shiftSource(adjacentBefore, sourceOutOf(adjacentBefore), applied);
         updates.set(adjacentBefore.id, { ...adjacentBefore, end: adjacentBefore.end + applied, sourceOut: nextOut, duration: nextOut - sourceInOf(adjacentBefore) });
     }
     if (adjacentAfter) {
-        const sN = speedOf(adjacentAfter);
-        const nextIn = Math.max(0, sourceInOf(adjacentAfter) + applied * sN);
-        updates.set(adjacentAfter.id, shiftKeyframes({ ...adjacentAfter, start: adjacentAfter.start + applied, sourceIn: nextIn, duration: sourceOutOf(adjacentAfter) - nextIn }, applied * sN));
+        const prevIn = sourceInOf(adjacentAfter);
+        const nextIn = Math.max(0, shiftSource(adjacentAfter, prevIn, applied));
+        updates.set(adjacentAfter.id, shiftKeyframes({ ...adjacentAfter, start: adjacentAfter.start + applied, sourceIn: nextIn, duration: sourceOutOf(adjacentAfter) - nextIn }, nextIn - prevIn));
     }
     return { clips: replace(clips, updates), applied };
 }

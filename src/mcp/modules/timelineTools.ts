@@ -243,6 +243,7 @@ export const TIMELINE_TOOL_MODULE: StudioToolModule = {
                             sourceIn: clip.sourceIn ?? 0,
                             sourceOut: clip.sourceOut ?? null,
                             speed: clip.speed,
+                            ...(clip.speedRamp ? { speedRamp: clip.speedRamp } : {}),
                             selected: clip.id === state.selectedClipId,
                             fx: (clip.fxStack ?? []).map((entry) => entry.effectId),
                         };

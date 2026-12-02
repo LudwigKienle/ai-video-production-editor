@@ -1,5 +1,7 @@
 
 import { FAL_VIDEO_CATALOG } from './services/falVideoCatalog';
+import { clipLocalSourceTime, normalizeSpeedRamp, type SpeedRamp } from './playback/speedRamp';
+import { applySpeedRampToTimeline } from './playback/speedRampTimeline';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
     Workspace,
@@ -3098,11 +3100,13 @@ function App() {
                     const sourceIn = clip.sourceIn ?? 0;
                     const sourceOut = clip.sourceOut ?? (sourceIn + Math.max(0.05, clip.duration || (clip.end - clip.start) * speed));
                     const effects = getClipEffectLayers(clip);
+                    const speedRamp = normalizeSpeedRamp(clip.speedRamp) ?? undefined;
                     return {
                         ...clip,
                         speed,
                         sourceIn,
                         sourceOut,
+                        speedRamp,
                         effect: effects[0]?.effect || null,
                         effects,
                     };
@@ -5273,7 +5277,7 @@ function App() {
 
         const sourceIn = clip.sourceIn ?? 0;
         const sourceOut = clip.sourceOut ?? (sourceIn + clip.duration);
-        const splitSourceAt = sourceIn + (splitAt - clip.start) * clip.speed;
+        const splitSourceAt = sourceIn + clipLocalSourceTime(clip, splitAt);
         const firstDuration = Math.max(MIN_TIMELINE_CLIP_DURATION, splitSourceAt - sourceIn);
         const secondDuration = Math.max(MIN_TIMELINE_CLIP_DURATION, sourceOut - splitSourceAt);
 
@@ -8717,6 +8721,10 @@ function App() {
             onUpdateTextConfig: updateTextConfig,
             onUpdateClipTransform: updateClipTransform,
             onUpdateClipSpeed: (clipId: string, speed: number) => setTimelineClips(timelineClips.map(c => c.id === clipId ? { ...c, speed, duration: c.duration } : c)),
+            onUpdateClipSpeedRamp: (clipId: string, ramp: SpeedRamp | null) => {
+                const next = applySpeedRampToTimeline(timelineClips, clipId, ramp, (mediaId) => mediaItems.find((item) => item.id === mediaId));
+                if (next) setTimelineClips(next);
+            },
             onUpdateChromaKeyConfig: updateChromaKeyConfig,
             apiKeyReady,
             onAddTrack: (type: 'video' | 'audio') => setTimelineTracks((prev) => {

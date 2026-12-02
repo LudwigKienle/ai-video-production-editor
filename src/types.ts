@@ -423,6 +423,8 @@ export type TimelineClip = {
   end: number;
   duration: number;
   speed: number;
+  /** Variable speed (time remapping) over source time; when set it overrides `speed` (which then holds the average). See src/playback/speedRamp.ts. */
+  speedRamp?: import('./playback/speedRamp').SpeedRamp;
   sourceIn?: number;
   sourceOut?: number;
   volume?: number;

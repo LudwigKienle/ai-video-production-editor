@@ -19,6 +19,7 @@ import {
   upsertKeyframe,
   type KeyframeEasing,
 } from './keyframes.ts';
+import { clipLocalSourceTime, clipTimelineTimeAtLocal } from '../playback/speedRamp.ts';
 
 export type ClipAnimProperty = 'x' | 'y' | 'scale' | 'rotation' | 'opacity' | 'volume';
 
@@ -56,11 +57,11 @@ export const newKeyframeId = () => {
 };
 
 /** Clip-local keyframe time at a timeline position. */
-export const clipLocalTime = (clip: TimelineClip, playhead: number) => (playhead - clip.start) * Math.max(0.05, clip.speed || 1);
+export const clipLocalTime = (clip: TimelineClip, playhead: number) => clipLocalSourceTime(clip, playhead);
 /** Length of the clip on the keyframe clock. */
-export const clipLocalDuration = (clip: TimelineClip) => Math.max(0, (clip.end - clip.start) * Math.max(0.05, clip.speed || 1));
+export const clipLocalDuration = (clip: TimelineClip) => Math.max(0, clipLocalSourceTime(clip, clip.end));
 /** Timeline position of a clip-local time. */
-export const timelineTimeOf = (clip: TimelineClip, localTime: number) => clip.start + localTime / Math.max(0.05, clip.speed || 1);
+export const timelineTimeOf = (clip: TimelineClip, localTime: number) => clipTimelineTimeAtLocal(clip, localTime);
 
 const findInstance = (clip: TimelineClip, instanceId: string) => clip.fxStack?.find((entry) => entry.id === instanceId);
 

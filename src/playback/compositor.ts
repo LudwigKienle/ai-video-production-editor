@@ -14,6 +14,7 @@ import { applyCubeLutToImageData } from '../utils/lut';
 import { buildStyleFilterForEffect, getClipEffectLayers, hasOverlayRenderer, mergeFilterChunk } from '../utils/effects';
 import { applyFxStack } from '../fx/preview';
 import { interpolateKeyframes } from '../fx/keyframes';
+import { clipLocalSourceTime, clipSourceTimeAt, clipSpeedAt, hasSpeedRamp } from './speedRamp';
 
 export type MediaElement = HTMLVideoElement | HTMLImageElement | HTMLAudioElement;
 
@@ -467,13 +468,12 @@ export function createCompositor() {
 
             if (!media || !element) return;
 
-            const speed = Math.max(0.05, clip.speed || 1);
+            const ramped = hasSpeedRamp(clip);
+            const speed = ramped ? clipSpeedAt(clip, playhead) : Math.max(0.05, clip.speed || 1);
             const sourceIn = clip.sourceIn ?? 0;
             const sourceOut = clip.sourceOut ?? (sourceIn + clip.duration);
-            const timelineLocalTime = Math.max(0, playhead - clip.start);
-            const unclampedClipTime = sourceIn + timelineLocalTime * speed;
-            const clipTime = Math.max(sourceIn, Math.min(sourceOut, unclampedClipTime));
-            const keyframeTime = timelineLocalTime * speed;
+            const clipTime = clipSourceTimeAt(clip, playhead);
+            const keyframeTime = Math.max(0, clipLocalSourceTime(clip, Math.max(clip.start, playhead)));
             const sourceRange = Math.max(0.001, sourceOut - sourceIn);
             const progress = (clipTime - sourceIn) / sourceRange;
 
@@ -494,7 +494,16 @@ export function createCompositor() {
             // Audio Handling
             if (media.type === 'audio' || media.type === 'video') {
                 const mediaEl = element as HTMLMediaElement;
-                if (!offline) mediaEl.volume = Math.max(0, Math.min(1, volume));
+                // Ramped clips: audio is either muted or follows the ramp with pitch preserved.
+                const rampMuted = ramped && clip.speedRamp?.audio !== 'pitch';
+                if (!offline) mediaEl.volume = rampMuted ? 0 : Math.max(0, Math.min(1, volume));
+                if (!offline) {
+                    // Live playback runs at the clip's (instantaneous) speed so the picture
+                    // follows constant speed and ramps without re-seeking every frame.
+                    const rate = Math.min(16, Math.max(0.0625, speed));
+                    if (Math.abs(mediaEl.playbackRate - rate) > 0.005) mediaEl.playbackRate = rate;
+                    if ('preservesPitch' in mediaEl) (mediaEl as HTMLMediaElement & { preservesPitch: boolean }).preservesPitch = true;
+                }
 
                 // Sync Check
                 const drift = Math.abs(mediaEl.currentTime - clipTime);
@@ -914,9 +923,8 @@ export function createCompositor() {
                 if (nextMedia && nextElement && (nextMedia.type === 'video' || nextMedia.type === 'image')) {
                     const nextTransform = nextTransitionClip.transform || { scale: 1, opacity: 1, position: { x: 50, y: 50 } };
                     const nextFilters = normalizeFilters(nextTransitionClip.filters);
-                    const nextSpeed = Math.max(0.05, nextTransitionClip.speed || 1);
                     const nextLocalTime = Math.max(0, playhead - nextTransitionClip.start);
-                    const nextKeyframeTime = nextLocalTime * nextSpeed;
+                    const nextKeyframeTime = Math.max(0, clipLocalSourceTime(nextTransitionClip, Math.max(nextTransitionClip.start, playhead)));
                     const nextEffects: ActiveClipEffect[] = getClipEffectLayers(nextTransitionClip)
                         .filter((entry) => entry.enabled !== false)
                         .map((entry) => {
@@ -986,7 +994,7 @@ export function createCompositor() {
                         const nextSourceOut = nextTransitionClip.sourceOut ?? (nextSourceIn + nextTransitionClip.duration);
                         const nextClipTime = Math.max(
                             nextSourceIn,
-                            Math.min(nextSourceOut, nextSourceIn + nextLocalTime * nextSpeed),
+                            Math.min(nextSourceOut, nextSourceIn + clipLocalSourceTime(nextTransitionClip, playhead)),
                         );
                         if (nextVideo.readyState >= 2) {
                             const drift = Math.abs(nextVideo.currentTime - nextClipTime);
