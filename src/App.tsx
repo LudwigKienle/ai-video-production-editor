@@ -9082,6 +9082,7 @@ function App() {
             case 'PHOTO': return (
                 <PhotoWorkspace
                     onAddGeneratedMedia={(item) => setMediaItems(prev => [...prev, item])}
+                    mediaItems={mediaItems}
                     seedImageUrl={photoSeedImage}
                     onConsumeSeed={() => setPhotoSeedImage(null)}
                 />

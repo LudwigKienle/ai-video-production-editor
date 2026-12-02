@@ -5,7 +5,8 @@
  * handler. Complements the photo_* tools (layers, selection, crop …).
  */
 import { useRef } from 'react';
-import { INPAINT_MODELS, INPAINT_MODEL_IDS } from './inpaintModels.ts';
+import { INPAINT_MODELS, INPAINT_MODEL_IDS, inpaintModelInfo, inpaintReferenceLimit } from './inpaintModels.ts';
+import { loadInpaintReferenceFromUrl, type InpaintReference } from './inpaintReferences.ts';
 import { useLivePage } from '../../mcp/livePage';
 import { parseDataUrl, urlToPayload } from '../../mcp/mediaInput';
 
@@ -31,7 +32,9 @@ export type PhotoAiLiveProps = {
   busy: string | null;
   statusRef: { current: string | null | undefined };
   docRef: { current: DocLike };
-  runInpaint: (prompt: string | undefined, opts: { label: string; layerName: string }) => Promise<boolean>;
+  /** Reference images in the generative fill panel. */
+  inpaintReferences: InpaintReference[]; setInpaintReferences: (v: InpaintReference[]) => void;
+  runInpaint: (prompt: string | undefined, opts: { label: string; layerName: string; references?: InpaintReference[] }) => Promise<boolean>;
   handleHeal: () => Promise<boolean>;
   expandCanvas: (pad: number) => unknown;
   expandAndFill: () => Promise<void>;
@@ -67,6 +70,8 @@ export function usePhotoAiLiveCommands(props: PhotoAiLiveProps): void {
       status: props.statusRef.current ?? null,
       inpaintModel: props.inpaintModel,
       resolution: props.resolution,
+      inpaintReferences: props.inpaintReferences.map(({ name, source }) => ({ name, source })),
+      referenceLimitByModel: Object.fromEntries(INPAINT_MODELS.map((m) => [m.id, m.maxReferences ?? 0])),
       resolutionsByModel: PHOTO_RESOLUTIONS_BY_MODEL,
       neuralReference: props.neuralReference ? { mimeType: props.neuralReference.mimeType } : null,
       neuralPresets: props.neuralPresets.map(({ id, label, description, requiresReference, fallback }) => ({ id, label, description, requiresReference: Boolean(requiresReference), paid: !fallback })),
@@ -91,15 +96,26 @@ export function usePhotoAiLiveCommands(props: PhotoAiLiveProps): void {
           latest.current.setResolution(resolution as never);
           await waitForCommit();
         }
-        const before = layerCount();
         const heal = args.heal === true;
+        // referenceImages (resolved by the MCP tool to { url, name }) replace the panel's references.
+        if (Array.isArray(args.referenceImages)) {
+          const wanted = args.referenceImages as Array<{ url: string; name?: string }>;
+          const loaded = await Promise.all(wanted.map((ref) => loadInpaintReferenceFromUrl(ref.url, ref.name, 'mcp')));
+          latest.current.setInpaintReferences(loaded);
+          await waitForCommit();
+        }
+        const references = heal ? [] : latest.current.inpaintReferences;
+        const limit = inpaintReferenceLimit(model);
+        if (references.length && !limit) throw new Error(`${inpaintModelInfo(model).label} takes no reference images; clear them (referenceImages: []) or pick a model that does.`);
+        if (references.length > limit) throw new Error(`${inpaintModelInfo(model).label} takes at most ${limit} reference images.`);
+        const before = layerCount();
         const ok = heal
           ? await latest.current.handleHeal()
-          : await latest.current.runInpaint(String(args.prompt ?? latest.current.inpaintPrompt ?? ''), { label: 'Generative Füllung', layerName: 'Generative Füllung' });
+          : await latest.current.runInpaint(String(args.prompt ?? latest.current.inpaintPrompt ?? ''), { label: 'Generative Füllung', layerName: 'Generative Füllung', references });
         if (!ok) throw new Error(latest.current.statusRef.current || 'Generative fill failed.');
         await waitForCommit();
         failIfUnchanged(before, 'Generative fill added no layer.');
-        return { model, resolution: latest.current.resolution, layers: layerCount() };
+        return { model, resolution: latest.current.resolution, layers: layerCount(), references: references.map(({ name }) => name) };
       },
       /** Grow the canvas on every side and select the new border (no AI). */
       expand_canvas: (args) => {

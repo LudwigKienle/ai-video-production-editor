@@ -38,6 +38,8 @@ import { ColorPanel, Dialog, HistoryPanel, SwatchesPanel } from './photo-pro/pan
 import type { DialogSpec } from './photo-pro/panels.tsx';
 import { photoDocs } from './photo-pro/documentStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
+import InpaintReferencesPanel from './photo-pro/InpaintReferencesPanel.tsx';
+import type { InpaintReference } from './photo-pro/inpaintReferences.ts';
 import PhotoCopilot, { type CopilotApi } from './photo-pro/PhotoCopilot.tsx';
 import ShotMatchPanel, { openShotMatchPanel, type ShotMatchHost } from './photo-pro/ShotMatchPanel.tsx';
 import type { CopilotHost } from './photo-pro/photoCopilot.ts';
@@ -77,6 +79,8 @@ import { registerLiveCommands } from '../mcp/liveCommands';
 
 interface PhotoWorkspaceProps {
   onAddGeneratedMedia?: (item: MediaItem) => void;
+  /** Media library, for picking reference images in generative fill. */
+  mediaItems?: MediaItem[];
   seedImageUrl?: string | null;
   onConsumeSeed?: () => void;
 }
@@ -186,7 +190,7 @@ type Interaction =
   | { kind: 'gradient'; start: Point; end: Point }
   | { kind: 'paint' };
 
-const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, seedImageUrl, onConsumeSeed }) => {
+const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, mediaItems, seedImageUrl, onConsumeSeed }) => {
   // Documents live in a module-level store so a page switch or hot reload
   // (which remounts this component) does not drop them.
   const persisted = photoDocs<Session, View>();
@@ -260,6 +264,8 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const [neuralIntensity, setNeuralIntensity] = useState(75);
   const [neuralPrompt, setNeuralPrompt] = useState('Balance skin tones and harmonize palette while preserving detail.');
   const [neuralReference, setNeuralReference] = useState<{ file: File; url: string; base64: string; mimeType: string } | null>(null);
+  /** Reference images for generative fill (character sheet …); only models with maxReferences use them. */
+  const [inpaintReferences, setInpaintReferences] = useState<InpaintReference[]>([]);
 
   useEffect(() => {
     setResolution((defaultInpaintResolution(inpaintModel) || '2K') as Resolution);
@@ -1187,7 +1193,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   }, [commitSelection, flattenedPayload, say, selectionMode, store]);
 
   // ---------- Generative fill / heal / expand ----------
-  const runInpaint = useCallback(async (promptOverride: string | undefined, opts: { label: string; layerName: string; docOverride?: PhotoDoc; model?: InpaintModel } = { label: 'Generative Füllung', layerName: 'Generative Füllung' }): Promise<boolean> => {
+  const runInpaint = useCallback(async (promptOverride: string | undefined, opts: { label: string; layerName: string; docOverride?: PhotoDoc; model?: InpaintModel; references?: InpaintReference[] } = { label: 'Generative Füllung', layerName: 'Generative Füllung' }): Promise<boolean> => {
     const d = opts.docOverride ?? docRef.current;
     if (!d) return false;
     const mask = store.get(d.selection?.pixelKey);
@@ -1203,6 +1209,8 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       const flat = flattenDoc(contextDoc, exportEnv);
       const prompt = promptOverride || inpaintPrompt || '';
       const info = inpaintModelInfo(model);
+      // Only generative fill passes references (heal and expand never do).
+      const refs = info.maxReferences ? (opts.references || []).slice(0, info.maxReferences) : [];
       let resultUrl: string;
       if (info.mask === 'legacy') {
         // Earlier path: the selected area is punched out to transparency.
@@ -1260,18 +1268,27 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
           maskBlack: info.mask === 'mask-black' ? payload(onSolid('#ffffff', '#000000')) : undefined,
           marked: marked ? payload(marked) : undefined,
           resolution: res,
+          ...(refs.length ? { references: refs.map(({ name, base64, mimeType }) => ({ name, base64, mimeType })) } : {}),
         });
       }
       const img = await loadImage(resultUrl);
       const { key, canvas } = store.create(d.width, d.height);
       const c = ctx2d(canvas);
       c.imageSmoothingQuality = 'high';
-      c.drawImage(img, 0, 0, d.width, d.height);
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (refs.length && iw && ih && Math.abs(iw / ih - d.width / d.height) > 0.02) {
+        // With references a model may answer in another aspect ratio: cover-fit instead of stretching.
+        const s = Math.max(d.width / iw, d.height / ih);
+        c.drawImage(img, (d.width - iw * s) / 2, (d.height - ih * s) / 2, iw * s, ih * s);
+      } else {
+        c.drawImage(img, 0, 0, d.width, d.height);
+      }
       // Keep only the selected area (slightly feathered) so the rest stays untouched.
       c.globalCompositeOperation = 'destination-in';
       c.drawImage(featherMask(mask, 1.5), 0, 0);
       dispatch({ type: 'add', layer: makeRasterLayer(uid('L'), opts.layerName, key, d.width, d.height) }, opts.label);
-      say(`${opts.label} fertig (${inpaintModelInfo(model).label}) – als neue Ebene eingefügt.`);
+      say(`${opts.label} fertig (${inpaintModelInfo(model).label}${refs.length ? `, ${refs.length} Referenz${refs.length > 1 ? 'en' : ''}` : ''}) – als neue Ebene eingefügt.`);
       return true;
     } catch (e) {
       say(`${opts.label} fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`);
@@ -2626,6 +2643,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     inpaintPrompt, setInpaintPrompt, inpaintModel, setInpaintModel, resolution, setResolution,
     expandPadding, setExpandPadding, expandPrompt, setExpandPrompt,
     neuralIntensity, setNeuralIntensity, neuralPrompt, setNeuralPrompt, neuralReference, setNeuralReference,
+    inpaintReferences, setInpaintReferences,
     neuralPresets: NEURAL_PRESETS, busy, statusRef, docRef,
     runInpaint, handleHeal, expandCanvas, expandAndFill, applyNeuralPreset, resizeImage, exportFlattened,
   });
@@ -2979,13 +2997,13 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
                           placeholder="Generative Füllung: beschreiben (optional) …"
                           value={taskPrompt}
                           onChange={(e) => setTaskPrompt(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') void runInpaint(taskPrompt || undefined); }}
+                          onKeyDown={(e) => { if (e.key === 'Enter') void runInpaint(taskPrompt || undefined, { label: 'Generative Füllung', layerName: 'Generative Füllung', references: inpaintReferences }); }}
                           data-automation-id="photo.taskbar.prompt"
                         />
                         <select className="psx-select" value={inpaintModel} onChange={(e) => setInpaintModel(e.target.value as InpaintModel)} title={inpaintModelInfo(inpaintModel).goodFor} data-automation-id="photo.taskbar.model">
                           {INPAINT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                         </select>
-                        <button type="button" className="psx-btn psx-btn--primary" onClick={() => void runInpaint(taskPrompt || undefined)} data-automation-id="photo.taskbar.generate"><Sparkles size={12} /> Generieren</button>
+                        <button type="button" className="psx-btn psx-btn--primary" onClick={() => void runInpaint(taskPrompt || undefined, { label: 'Generative Füllung', layerName: 'Generative Füllung', references: inpaintReferences })} data-automation-id="photo.taskbar.generate"><Sparkles size={12} /> Generieren</button>
                       </>
                     )}
                     <button type="button" className="psx-btn" onClick={() => setCopilotOpen(true)} title="Copilot" data-automation-id="photo.taskbar.copilot-sel"><Mic size={12} /></button>
@@ -3066,6 +3084,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
                     </select>
                   </div>
                   <p className="psx-hint" style={{ marginTop: 2 }}>{inpaintModelInfo(inpaintModel).goodFor}{inpaintModelInfo(inpaintModel).mask === 'mask-white' || inpaintModelInfo(inpaintModel).mask === 'mask-black' ? ' · echte Maske' : inpaintModelInfo(inpaintModel).mask === 'marked' ? ' · markierter Bereich' : ''}</p>
+                  <InpaintReferencesPanel model={inpaintModel} references={inpaintReferences} onChange={setInpaintReferences} mediaItems={mediaItems} disabled={Boolean(busy)} onStatus={say} />
                   <div className="psx-row">
                     <label>Kontext</label>
                     <select className="psx-select" style={{ flex: 1 }} value={inpaintSampling} onChange={(e) => setInpaintSampling(e.target.value as 'all' | 'below')} title="Was das Modell vom Bild sieht" data-automation-id="photo.gen.sampling">
@@ -3082,7 +3101,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
                     )}
                   </div>
                   <div style={{ display: 'grid', gap: 6 }}>
-                    <button type="button" className="psx-btn psx-btn--primary psx-btn--block" disabled={Boolean(busy) || !hasSel} onClick={() => void runInpaint(undefined)} data-automation-id="photo.gen.inpaint">Generative Füllung</button>
+                    <button type="button" className="psx-btn psx-btn--primary psx-btn--block" disabled={Boolean(busy) || !hasSel} onClick={() => void runInpaint(undefined, { label: 'Generative Füllung', layerName: 'Generative Füllung', references: inpaintReferences })} data-automation-id="photo.gen.inpaint">Generative Füllung</button>
                     <button type="button" className="psx-btn psx-btn--block" disabled={Boolean(busy) || !hasSel} onClick={() => void handleHeal()} data-automation-id="photo.gen.heal">Auswahl reparieren</button>
                   </div>
                   <p className="psx-hint" style={{ marginTop: 6 }}>Auswahl mit dem Auswahlpinsel (W), den Auswahlwerkzeugen, „Motiv auswählen“ oder im Maskierungsmodus (Q) malen. Das Ergebnis landet als neue Ebene, auf die Auswahl beschnitten.</p>

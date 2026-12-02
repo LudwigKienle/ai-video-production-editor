@@ -1,6 +1,6 @@
 import { recordUsage } from '../utils/usageTracker';
 import { collectFalImageUrls, editImageWithFalGptImage25, editImageWithFalNanoBanana2, editImageWithFalSeedreamV5Pro, runFalQueue, toDataUri } from './falAiService';
-import { buildInpaintPrompt, inpaintModelInfo, type InpaintModelId } from '../workspaces/photo-pro/inpaintModels';
+import { buildInpaintPrompt, inpaintModelInfo, inpaintReferenceLimit, type InpaintModelId } from '../workspaces/photo-pro/inpaintModels';
 
 /**
  * Masked inpainting for the photo editor (models in workspaces/photo-pro/inpaintModels).
@@ -23,6 +23,12 @@ export type MaskedInpaintRequest = {
   /** The photo with the area tinted magenta (models without a mask input). */
   marked?: ImagePayload;
   resolution?: string;
+  /**
+   * Reference images (character sheet, product …) the area should reproduce. They go
+   * after the photo (and the marked copy) in the model's image list. Only models with
+   * maxReferences take them; others refuse instead of silently ignoring them.
+   */
+  references?: Array<ImagePayload & { name?: string }>;
 };
 
 const firstUrl = (output: unknown, label: string) => {
@@ -36,12 +42,18 @@ const usage = (model: string, note: string) => recordUsage({ provider: 'fal', mo
 /** Runs one masked edit and returns the result image URL. Legacy models are handled by the editor itself. */
 export const runMaskedInpaint = async (req: MaskedInpaintRequest): Promise<string> => {
   const info = inpaintModelInfo(req.model);
-  const prompt = buildInpaintPrompt(req.model, req.prompt);
+  const references = (req.references || []).filter((ref) => Boolean(ref?.base64));
+  const limit = inpaintReferenceLimit(req.model);
+  if (references.length && !limit) throw new Error(`${info.label} takes no reference images; use Seedream 5.5, Nano Banana 2/2.1 or GPT Image.`);
+  if (references.length > limit) throw new Error(`${info.label} takes at most ${limit} reference images (got ${references.length}).`);
+  const refPayloads = references.map(({ base64, mimeType }) => ({ base64, mimeType }));
+  const prompt = buildInpaintPrompt(req.model, req.prompt, references.map(({ name }) => ({ name })));
   switch (req.model) {
     case 'gpt-image-26-flare-fal':
     case 'gpt-image-26-sunburst-fal':
     case 'gpt-image-25-flare-fal': {
-      const [item] = await editImageWithFalGptImage25(prompt, req.image, {
+      // The mask applies to image 1; references follow as further images.
+      const [item] = await editImageWithFalGptImage25(prompt, refPayloads.length ? [req.image, ...refPayloads] : req.image, {
         variant: req.model.includes('sunburst') ? 'sunburst' : 'flare',
         version: req.model.startsWith('gpt-image-26') ? '2.6' : '2.5',
         quality: 'high',
@@ -53,7 +65,7 @@ export const runMaskedInpaint = async (req: MaskedInpaintRequest): Promise<strin
     }
     case 'nano-banana-2-fal':
     case 'nano-banana-21-fal': {
-      const refs = req.marked ? [req.image, req.marked] : [req.image];
+      const refs = [...(req.marked ? [req.image, req.marked] : [req.image]), ...refPayloads];
       const images = await editImageWithFalNanoBanana2(prompt, refs, {
         resolution: (req.resolution as '1K' | '2K' | '4K') || '2K',
         numOutputs: 1,
@@ -63,7 +75,7 @@ export const runMaskedInpaint = async (req: MaskedInpaintRequest): Promise<strin
       return images[0].url;
     }
     case 'seedream-v55-fal': {
-      const refs = req.marked ? [req.image, req.marked] : [req.image];
+      const refs = [...(req.marked ? [req.image, req.marked] : [req.image]), ...refPayloads];
       const [item] = await editImageWithFalSeedreamV5Pro(prompt, refs, { version: '5.5', numOutputs: 1, outputFormat: 'png' });
       if (!item) throw new Error(`${info.label} returned no image.`);
       return item.url;

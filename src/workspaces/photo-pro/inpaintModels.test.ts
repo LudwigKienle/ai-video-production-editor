@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { INPAINT_MODELS, buildInpaintPrompt, defaultInpaintResolution, inpaintModelInfo, isInpaintModelId } from './inpaintModels.ts';
+import { INPAINT_MODELS, INPAINT_REFERENCE_MODEL_IDS, buildInpaintPrompt, defaultInpaintResolution, inpaintModelInfo, inpaintReferenceLimit, isInpaintModelId, supportsInpaintReferences } from './inpaintModels.ts';
 
 test('every model has a unique id and a mask mode', () => {
   const ids = INPAINT_MODELS.map((m) => m.id);
@@ -36,4 +36,27 @@ test('resolutions and id guard', () => {
   assert.equal(isInpaintModelId('ideogram-v3-fal'), true);
   assert.equal(isInpaintModelId('dall-e-2'), false);
   assert.equal(inpaintModelInfo('unknown').id, 'gpt-image-26-flare-fal');
+});
+
+test('references: which models take them and how the prompt names them', () => {
+  assert.equal(inpaintReferenceLimit('seedream-v55-fal'), 6);
+  assert.equal(supportsInpaintReferences('nano-banana-21-fal'), true);
+  assert.equal(supportsInpaintReferences('gpt-image-26-flare-fal'), true);
+  assert.equal(supportsInpaintReferences('flux-kontext-inpaint-fal'), false);
+  assert.equal(supportsInpaintReferences('bria-eraser-fal'), false);
+  assert.ok(INPAINT_REFERENCE_MODEL_IDS.includes('seedream-v55-fal'));
+
+  // Without references the prompt is byte-for-byte the old one.
+  assert.equal(buildInpaintPrompt('seedream-v55-fal', 'a man', []), buildInpaintPrompt('seedream-v55-fal', 'a man'));
+  assert.equal(buildInpaintPrompt('gpt-image-26-flare-fal', 'a man', []), 'a man');
+
+  const marked = buildInpaintPrompt('seedream-v55-fal', 'Rolando sits by the window', [{ name: 'Rolando sheet' }, {}]);
+  assert.match(marked, /Images 3 \("Rolando sheet"\) and 4 are references/);
+  assert.match(marked, /facial hair/);
+  assert.match(marked, /without any magenta/);
+  const masked = buildInpaintPrompt('gpt-image-26-flare-fal', 'Rolando', [{ name: 'Rolando' }]);
+  assert.match(masked, /^Image 1 is the photo to edit; only the masked area changes\./);
+  assert.match(masked, /Image 2 \("Rolando"\) is a reference/);
+  // Models without reference input never mention them.
+  assert.equal(buildInpaintPrompt('flux-pro-fill-fal', 'x', [{ name: 'r' }]), 'x');
 });
