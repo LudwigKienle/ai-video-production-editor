@@ -109,7 +109,11 @@ const neededSourceSpans = (clips, media, range) => {
 };
 
 const mixdownAudio = async (options = {}) => {
-    const { folderPath = '', project = {}, onProgress, signal } = options;
+    const { folderPath = '', project: rawProject = {}, onProgress, signal } = options;
+    // Disabled clips (Edit page "D") stay on the timeline but are silent in the mix.
+    const project = Array.isArray(rawProject.timelineClips)
+        ? { ...rawProject, timelineClips: rawProject.timelineClips.filter((clip) => clip && clip.disabled !== true) }
+        : rawProject;
     const range = options.range || {};
     const sampleRate = Math.round(Number(options.sampleRate) > 0 ? Number(options.sampleRate) : 48000);
     const outChannels = Number(options.channels) === 1 ? 1 : 2;
@@ -118,7 +122,7 @@ const mixdownAudio = async (options = {}) => {
     const end = Number(range.end);
     if (!Number.isFinite(end) || end <= start) throw new Error('mixdownAudio: range.end muss nach range.start liegen.');
 
-    const clips = (Array.isArray(project.timelineClips) ? project.timelineClips : []).filter((clip) => clip && clip.disabled !== true);
+    const clips = Array.isArray(project.timelineClips) ? project.timelineClips : [];
     const tracks = Array.isArray(project.timelineTracks) ? project.timelineTracks : [];
     const media = Array.isArray(project.mediaItems) ? project.mediaItems : [];
     const ffmpegPath = options.ffmpegPath || resolveFfmpegPath();
