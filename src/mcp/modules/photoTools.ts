@@ -11,6 +11,7 @@ import { createFxInstance, getFxDefinition } from '../../fx/registry.ts';
 import { INPAINT_MODEL_IDS } from '../../workspaces/photo-pro/inpaintModels.ts';
 import { loadOfxDefinitions } from '../../fx/ofx.ts';
 import type { FxParamValues } from '../../fx/types.ts';
+import { SHOT_MATCH_LIVE } from '../../workspaces/photo-pro/shotMatch.ts';
 import { ADJUSTMENT_TYPES, BLEND_MODE_IDS, PHOTO_LIVE, adjustmentFromArgs, parseBlendMode, parseOpacity } from '../../workspaces/photo-pro/mcpModel.ts';
 import { invokeLiveCommand } from '../liveCommands.ts';
 import { numArg, registerStudioToolModule, str, type JsonSchema, type StudioToolContext, type StudioToolModule } from '../toolModules.ts';
@@ -58,7 +59,7 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
     },
     {
       name: 'photo_open',
-      description: 'Open an image as a new document (or place it as a layer with asLayer). Pass mediaId (Media Bin item) or url (https, data or blob URL).',
+      description: 'Open an image as a new document (or place it as a layer with asLayer: needs an open document, it never opens a new one instead). Pass mediaId (Media Bin item) or url (https, data, blob or file URL).',
       writes: true,
       parameters: {
         type: 'object',
@@ -472,6 +473,53 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
       writes: true,
       parameters: { type: 'object', properties: { index: { type: 'integer', minimum: 0 } }, required: ['index'] },
       handler: (args, ctx) => live(ctx, PHOTO_LIVE.historyJump, { index: Math.round(numArg(args, 'index')) }),
+    },
+    {
+      name: 'photo_shot_match',
+      description: 'Shot-Matcher: grade the active document like a reference frame (another shot). Matches black/white point and the luminance curve (quantile histogram match), the colour cast in shadows/midtones/highlights and the saturation, and adds three editable adjustment layers on top: "Shot-Match: Kurve" (curves), "Shot-Match: Farbbalance" (colorBalance) and "Shot-Match: Sättigung" (hueSaturation). Running it again replaces those layers. Letterbox bars are ignored. Runs locally, free. Reference: referenceMediaId (Media Bin image), referenceUrl (https/data/file URL or absolute path), imagePath (local file) or referenceDocumentId (another open photo document, id from photo_state). strength 0…1 (default 1) scales every value. Check the result with photo_view.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          referenceMediaId: { type: 'string', description: 'Media Bin image id.' },
+          referenceUrl: { type: 'string', description: 'Image URL (https, data, file) or an absolute local path.' },
+          imagePath: { type: 'string', description: 'Local reference image file.' },
+          referenceDocumentId: { type: 'string', description: 'Another open document of the photo editor (photo_state documents[].id).' },
+          strength: { type: 'number', minimum: 0, maximum: 100, description: '0…1 (values above 1 are read as percent). Default 1.' },
+        },
+      },
+      handler: async (args, ctx) => {
+        let url = '';
+        let referenceName = '';
+        if (typeof args.referenceMediaId === 'string' && args.referenceMediaId) {
+          const item = ctx.getState().mediaItems.find((entry) => entry.id === args.referenceMediaId);
+          if (!item) throw new Error(`Media item ${args.referenceMediaId} not found.`);
+          if (item.type !== 'image') throw new Error(`Media item ${item.id} is not an image.`);
+          url = item.url;
+          referenceName = item.name;
+        } else {
+          const raw = typeof args.referenceUrl === 'string' && args.referenceUrl.trim() ? args.referenceUrl.trim() : typeof args.imagePath === 'string' ? args.imagePath.trim() : '';
+          url = raw.startsWith('/') ? `file://${encodeURI(raw)}` : raw;
+          referenceName = decodeURIComponent(raw.split(/[?#]/)[0].split('/').pop() || '');
+        }
+        const documentId = typeof args.referenceDocumentId === 'string' ? args.referenceDocumentId : '';
+        if (!url && !documentId) throw new Error('Pass referenceMediaId, referenceUrl, imagePath or referenceDocumentId.');
+        let strength = args.strength === undefined ? 1 : numArg(args, 'strength');
+        if (strength > 1) strength /= 100;
+        const out = await live(ctx, SHOT_MATCH_LIVE, { url: documentId ? undefined : url, documentId: documentId || undefined, referenceName: referenceName || undefined, strength }, 60000);
+        const result = out.result as Record<string, unknown> | undefined;
+        return {
+          layerIds: out.layerIds,
+          replacedLayerIds: out.replacedLayerIds,
+          reference: out.referenceName,
+          strength: result?.strength,
+          curves: result?.curves,
+          colorBalance: result?.colorBalance,
+          hueSaturation: result?.hueSaturation,
+          stats: result?.stats,
+          message: 'Added Shot-Match adjustment layers on top of the stack. Look at the result with photo_view; tweak the layers with photo_layer_set or lower their opacity.',
+        };
+      },
     },
     {
       name: 'photo_export_to_media',

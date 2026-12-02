@@ -39,6 +39,7 @@ import type { DialogSpec } from './photo-pro/panels.tsx';
 import { PixelStore } from './photo-pro/pixelStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
 import PhotoCopilot, { type CopilotApi } from './photo-pro/PhotoCopilot.tsx';
+import ShotMatchPanel, { openShotMatchPanel, type ShotMatchHost } from './photo-pro/ShotMatchPanel.tsx';
 import type { CopilotHost } from './photo-pro/photoCopilot.ts';
 import {
   canMergeDown, createDoc, docPixelKeys, docReducer, getActiveLayer, makeAdjustmentLayer, makeRasterLayer,
@@ -2109,7 +2110,11 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       };
     },
     [PHOTO_LIVE.open]: async (args) => {
-      const ok = args.asLayer && docRef.current ? await placeImage(String(args.url), String(args.name)) : await openImage(String(args.url), String(args.name));
+      // asLayer never falls back to a new document: when the PHOTO page was
+      // closed it starts without documents, and silently opening one instead
+      // of placing a layer is what made the first asLayer call "miss".
+      if (args.asLayer && !docRef.current) throw new Error('asLayer: Im Foto-Editor ist kein Dokument offen (Dokumente gehen verloren, wenn die Foto-Seite geschlossen wird). Erst photo_open ohne asLayer.');
+      const ok = args.asLayer ? await placeImage(String(args.url), String(args.name)) : await openImage(String(args.url), String(args.name));
       if (!ok) fail('Bild konnte nicht geöffnet werden.');
       await settle();
       return layersResult();
@@ -2587,6 +2592,17 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     runInpaint, handleHeal, expandCanvas, expandAndFill, applyNeuralPreset, resizeImage, exportFlattened,
   });
 
+  // Shot-Matcher (Bild › Shot-Matcher …, MCP photo_shot_match). A plain object,
+  // not a hook: the panel keeps its own state and reads the latest host per call.
+  const shotMatchHost: ShotMatchHost = {
+    doc,
+    otherDocs: sessions.filter((s) => s.id !== activeId).map((s) => { const sd = currentState(s.history); return { id: s.id, name: sd.name, doc: sd }; }),
+    flatten: async (d, maxSide) => (await flattenedPayload(d, maxSide)).canvas,
+    commit: (next, label) => dispatch({ type: 'set', doc: next }, label),
+    say,
+    newId: uid,
+  };
+
   // ---------- Menus ----------
   const hasDoc = Boolean(doc);
   const hasSel = Boolean(doc?.selection);
@@ -2649,6 +2665,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       label: 'Bild',
       items: [
         item('adjustments', 'Korrekturen', undefined, { disabled: !hasDoc, submenu: adjustmentSubmenu }),
+        item('shot-match', 'Shot-Matcher …', openShotMatchPanel, { disabled: !hasDoc }),
         sep,
         item('image-size', 'Bildgröße …', openImageSizeDialog, { disabled: !hasDoc }),
         item('canvas-size', 'Arbeitsfläche erweitern …', openCanvasSizeDialog, { disabled: !hasDoc }),
@@ -2905,6 +2922,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
               </div>
             )}
             {busy && <div className="psx-busy" data-automation-id="photo.busy"><span className="psx-spinner" /> {busy}</div>}
+            <ShotMatchPanel host={shotMatchHost} />
             {copilotOpen && <PhotoCopilot host={copilotHost} hasDoc={hasDoc} apiRef={copilotApiRef} onClose={() => setCopilotOpen(false)} />}
             {showTaskbar && (
               <div className="psx-taskbar" onPointerDown={(e) => e.stopPropagation()} data-automation-id="photo.taskbar">

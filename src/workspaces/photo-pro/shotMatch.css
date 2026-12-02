@@ -1,0 +1,23 @@
+/* Shot-Matcher panel (ShotMatchPanel.tsx), styled like the Photo Copilot. */
+.psx-shotmatch { position: absolute; left: 16px; bottom: 64px; width: 330px; display: flex; flex-direction: column; background: rgba(28, 28, 32, 0.96); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); z-index: 30; color: #e8e8ea; font-size: 12px; overflow: hidden; backdrop-filter: blur(12px); }
+.psx-shotmatch--drop { border-color: rgb(var(--psx-accent-rgb)); }
+.psx-shotmatch__head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.psx-shotmatch__sub { color: #8d8d96; font-size: 10px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.psx-shotmatch__close { background: none; border: 0; color: #8d8d96; cursor: pointer; padding: 2px; }
+.psx-shotmatch__body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.psx-shotmatch__label { color: #a9a9b3; font-size: 11px; }
+.psx-shotmatch__ref { display: flex; gap: 10px; align-items: stretch; }
+.psx-shotmatch__thumb { width: 120px; height: 68px; object-fit: cover; border-radius: 6px; background: #18181b; flex: none; }
+.psx-shotmatch__thumb--empty { display: grid; place-items: center; color: #6f6f78; font-size: 10px; border: 1px dashed #47474a; text-align: center; padding: 4px; }
+.psx-shotmatch__refside { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; align-items: flex-start; }
+.psx-shotmatch__refname { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #d8d8dc; }
+.psx-shotmatch__select { width: 100%; height: 22px; font-size: 11px; }
+.psx-shotmatch__strength { display: flex; align-items: center; gap: 8px; }
+.psx-shotmatch__strength input { flex: 1; }
+.psx-shotmatch__strength span { width: 38px; text-align: right; color: #d8d8dc; }
+.psx-shotmatch__hint { color: #8d8d96; font-size: 10px; line-height: 1.4; margin: 0; }
+.psx-shotmatch__error { color: #ff8a8a; font-size: 11px; }
+.psx-shotmatch__stats { width: 100%; border-collapse: collapse; font-size: 10px; color: #b9b9c1; }
+.psx-shotmatch__stats th { font-weight: 500; color: #8d8d96; text-align: right; padding: 2px 3px; }
+.psx-shotmatch__stats td { padding: 2px 3px; text-align: right; white-space: nowrap; }
+.psx-shotmatch__stats td:first-child { text-align: left; color: #8d8d96; }
