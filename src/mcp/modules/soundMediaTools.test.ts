@@ -284,10 +284,10 @@ test('sound_generate_sfx with Mirelo: clip offset/length, first candidate on the
 test('sound_generate_sfx with Mirelo: videoPath, duration capped at 10 s, placeAllCandidates; errors', async () => {
   const env = await setupWithVideo();
   try {
-    const r = await env.mcp.call('sound_generate_sfx', { model: 'mirelo', videoPath: '/Users/x/clip.mp4', duration: 30, startOffset: 1.5, placeAllCandidates: true, confirm: true });
+    const r = await env.mcp.call('sound_generate_sfx', { model: 'mirelo', videoPath: '/tmp/clip.mp4', duration: 30, startOffset: 1.5, placeAllCandidates: true, confirm: true });
     assert.equal(r.ok, true, String(r.message));
     const call = calls.at(-1)!;
-    assert.equal(call.args[0], 'file:///Users/x/clip.mp4');
+    assert.equal(call.args[0], 'file:///tmp/clip.mp4');
     assert.deepEqual([(call.args[1] as { duration: number }).duration, (call.args[1] as { startOffset: number }).startOffset], [10, 1.5]);
     assert.equal((r.placed as Array<{ trackId?: string }>).filter((p) => p.trackId).length, 2);
 
