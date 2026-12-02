@@ -63,8 +63,8 @@ import { RELIGHT_DIRECTIONS, RELIGHT_PRESETS, buildRelightPrompt } from '../util
 import type { RelightSettings } from '../utils/relight';
 import { LibraryAsset, useLibraryAssets } from '../hooks/useLibraryAssets';
 import { useLivePage } from '../mcp/livePage';
-import { LensSelection } from '../components/LensSelection';
 import { ImageModelPicker } from './imageGen/ImageModelPicker';
+import { PresetMiniTiles } from './imageGen/PresetMiniTiles';
 import { ReferenceTray, type ReferencePickSource } from './imageGen/ReferenceTray';
 import { findImageEditVariant, formatAspectRatio, resolveSupportedAspectRatio } from './imageGen/imageGenModelUtils';
 import { CAMERA_PRESETS, LENS_PRESETS } from '../data/cameraData';
@@ -76,11 +76,8 @@ import { getProductionFormat, type ProductionFormatId } from '../data/production
 import { adaptPromptForModel } from '../services/promptStyle';
 import PromptPreview from '../components/PromptPreview';
 
-import { StyleSelection } from '../components/StyleSelection';
 import { STYLE_PRESETS } from '../data/styleData';
-import { ShotTypeSelection } from '../components/ShotTypeSelection';
 import { SHOT_TYPE_PRESETS } from '../data/shotTypeData';
-import { LightingSelection } from '../components/LightingSelection';
 import { LIGHTING_PRESETS } from '../data/lightingData';
 import {
   ComfyLoraStackEntry,
@@ -3553,6 +3550,22 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
 
                       <div className="space-y-1.5">
                         <label className="text-xs uppercase tracking-[0.12em] text-gray-400" htmlFor="image-gen-prompt">2 · Prompt</label>
+                        <PresetMiniTiles
+                          selectedStyleId={selectedStyleId}
+                          onStyleChange={setSelectedStyleId}
+                          selectedShotTypeId={selectedShotTypeId}
+                          onShotTypeChange={setSelectedShotTypeId}
+                          selectedLightingId={selectedLightingId}
+                          onLightingChange={setSelectedLightingId}
+                          cameraPresetId={cameraPresetId}
+                          onCameraChange={setCameraPresetId}
+                          lensPresetId={lensPresetId}
+                          onLensChange={setLensPresetId}
+                          customCameraNote={customCameraNote}
+                          onCustomCameraNoteChange={setCustomCameraNote}
+                          customLensNote={customLensNote}
+                          onCustomLensNoteChange={setCustomLensNote}
+                        />
                         <textarea
                           id="image-gen-prompt"
                           value={prompt}
@@ -3703,7 +3716,7 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
                         <svg className="w-3 h-3 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                         <span className="whitespace-nowrap" data-automation-id="image-gen.more-options">More options</span>
                         <span className="min-w-0 truncate text-[10px] text-gray-600 normal-case tracking-normal">
-                          Smart router, look notes, camera &amp; lens, style, lighting, LoRA, ComfyUI
+                          Smart router, look notes, LoRA, ComfyUI
                         </span>
                       </summary>
                       <div className="mt-3 space-y-5 animate-in fade-in slide-in-from-top-2 duration-300">
@@ -3786,36 +3799,6 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
                             className="app-input"
                             data-automation-id="image-gen.look-notes"
                           />
-                        </div>
-
-                        <div className="app-panel p-4 space-y-4">
-                          <div className="text-xs uppercase tracking-[0.2em] text-gray-400">Framing & Camera Feel</div>
-                          <LensSelection
-                            cameraPresetId={cameraPresetId}
-                            setCameraPresetId={setCameraPresetId}
-                            lensPresetId={lensPresetId}
-                            setLensPresetId={setLensPresetId}
-                          />
-                          <div className="grid gap-4 md:grid-cols-2">
-                            <div>
-                              <label className="text-xs uppercase tracking-[0.2em] text-gray-400">Camera Feel</label>
-                              <input
-                                value={customCameraNote}
-                                onChange={(event) => setCustomCameraNote(event.target.value)}
-                                placeholder="e.g. handheld, clean studio, documentary"
-                                className="app-input mt-1"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-xs uppercase tracking-[0.2em] text-gray-400">Focus & Lens Feel</label>
-                              <input
-                                value={customLensNote}
-                                onChange={(event) => setCustomLensNote(event.target.value)}
-                                placeholder="e.g. shallow depth of field, compressed portrait look"
-                                className="app-input mt-1"
-                              />
-                            </div>
-                          </div>
                         </div>
 
                         {supportsLora && (
@@ -4738,26 +4721,6 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
                           </div>
                         )}
 
-                        <div>
-                          <StyleSelection
-                            selectedStyleId={selectedStyleId}
-                            setSelectedStyleId={setSelectedStyleId}
-                          />
-                        </div>
-
-                        <div>
-                          <ShotTypeSelection
-                            selectedId={selectedShotTypeId}
-                            onSelect={setSelectedShotTypeId}
-                          />
-                        </div>
-
-                        <div>
-                          <LightingSelection
-                            selectedId={selectedLightingId}
-                            onSelect={setSelectedLightingId}
-                          />
-                        </div>
 
 
                       </div>{/* end Advanced Visual Settings content */}
