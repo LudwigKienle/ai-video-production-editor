@@ -36,7 +36,7 @@ import LayersPanel from './photo-pro/LayersPanel.tsx';
 import { AdjustmentsPanel, PropertiesPanel } from './photo-pro/PropertiesPanel.tsx';
 import { ColorPanel, Dialog, HistoryPanel, SwatchesPanel } from './photo-pro/panels.tsx';
 import type { DialogSpec } from './photo-pro/panels.tsx';
-import { PixelStore } from './photo-pro/pixelStore.ts';
+import { photoDocs } from './photo-pro/documentStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
 import PhotoCopilot, { type CopilotApi } from './photo-pro/PhotoCopilot.tsx';
 import ShotMatchPanel, { openShotMatchPanel, type ShotMatchHost } from './photo-pro/ShotMatchPanel.tsx';
@@ -184,14 +184,20 @@ type Interaction =
   | { kind: 'paint' };
 
 const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, seedImageUrl, onConsumeSeed }) => {
-  const storeRef = useRef<PixelStore | null>(null);
-  storeRef.current ??= new PixelStore();
-  const store = storeRef.current;
+  // Documents live in a module-level store so a page switch or hot reload
+  // (which remounts this component) does not drop them.
+  const persisted = photoDocs<Session, View>();
+  const store = persisted.store;
 
   // ---------- Documents & history ----------
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [views, setViews] = useState<Record<string, View>>({});
+  const [sessions, setSessions] = useState<Session[]>(() => persisted.sessions);
+  const [activeId, setActiveId] = useState<string | null>(() => persisted.activeId);
+  const [views, setViews] = useState<Record<string, View>>(() => persisted.views);
+  useEffect(() => {
+    persisted.sessions = sessions;
+    persisted.activeId = activeId;
+    persisted.views = views;
+  }, [persisted, sessions, activeId, views]);
   const session = sessions.find((s) => s.id === activeId) ?? null;
   const doc = session ? currentState(session.history) : null;
   const [liveDoc, setLiveDoc] = useState<PhotoDoc | null>(null);
