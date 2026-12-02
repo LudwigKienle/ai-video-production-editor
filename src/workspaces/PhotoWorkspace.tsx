@@ -15,7 +15,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { FilePlus, FolderOpen, History as HistoryIcon, Mic, Palette, SlidersHorizontal, Sparkles, WandSparkles, X } from 'lucide-react';
 import { MediaItem } from '../types';
 import { inpaintWithNanoBanana, inpaintWithFlux2Pro, inpaintWithZTurboInpaint, removeBackgroundWithRembg } from '../services/replicateService';
-import { runMaskedInpaint, segmentImageByText } from '../services/photoInpaintService';
+import { runMaskedInpaint, segmentImage, type SegmentBox, type SegmentPoint } from '../services/photoInpaintService';
+import { colorSelect, morphMask, toDocPoint } from './photo-pro/selectionOps.ts';
 import { DEFAULT_INPAINT_MODEL, INPAINT_MODELS, defaultInpaintResolution, inpaintModelInfo, isInpaintModelId, type InpaintModelId } from './photo-pro/inpaintModels.ts';
 import { gradeImageFromPrompt, matchReferenceGrade } from '../services/geminiService';
 import { fileToBase64 } from '../utils/helpers';
@@ -2230,14 +2231,32 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     [PHOTO_LIVE.selectionDescribe]: async (args) => {
       const d = requireDoc();
       const prompt = String(args.prompt ?? '').trim();
-      if (!prompt) throw new Error('prompt fehlt: was soll ausgewählt werden?');
+      const rawPoints = Array.isArray(args.points) ? args.points as unknown[] : [];
+      const rawBox = Array.isArray(args.box) && args.box.length === 4 ? (args.box as unknown[]).map(Number) : null;
+      if (!prompt && !rawPoints.length && !rawBox) throw new Error('prompt, points oder box fehlt: was soll ausgewählt werden?');
       const combine = (['new', 'add', 'subtract', 'intersect'].includes(args.combine) ? args.combine : 'new') as SelectionMode;
-      setBusy(`„${prompt}“ wird gesucht (SAM 3) …`);
+      const what = prompt || (rawBox ? 'Rahmen' : 'Klickpunkte');
+      setBusy(`„${what}“ wird gesucht (SAM 3) …`);
       let found = 0;
       try {
-        const { payload } = await flattenedPayload(d, 1536);
+        const { payload, canvas: flatCanvas } = await flattenedPayload(d, 1536);
         if (!payload) throw new Error('Bild konnte nicht gelesen werden.');
-        const urls = await segmentImageByText(payload, prompt, { maxMasks: Number(args.maxMasks) || 6 });
+        // Points and boxes come normalized (0..1) or in document px; SAM sees the downscaled upload.
+        const pixels = args.units === 'pixels';
+        const sx = flatCanvas.width / d.width;
+        const sy = flatCanvas.height / d.height;
+        const toUpload = (pt: unknown) => { const p = toDocPoint(pt, d.width, d.height, pixels); return p ? { x: p.x * sx, y: p.y * sy } : null; };
+        const points: SegmentPoint[] = rawPoints.map((pt) => {
+          const p = toUpload(pt);
+          return p ? { ...p, label: (Array.isArray(pt) && Number(pt[2]) === 0 ? 0 : 1) as 0 | 1 } : null;
+        }).filter((p): p is SegmentPoint => Boolean(p));
+        let boxes: SegmentBox[] = [];
+        if (rawBox && rawBox.every(Number.isFinite)) {
+          const a = toUpload([rawBox[0], rawBox[1]]);
+          const b = toUpload([rawBox[2], rawBox[3]]);
+          if (a && b) boxes = [{ x_min: Math.min(a.x, b.x), y_min: Math.min(a.y, b.y), x_max: Math.max(a.x, b.x), y_max: Math.max(a.y, b.y) }];
+        }
+        const urls = await segmentImage(payload, { prompt: prompt || undefined, points, boxes }, { maxMasks: Number(args.maxMasks) || 6 });
         found = urls.length;
         const union = makeCanvas(d.width, d.height);
         const u = ctx2d(union);
@@ -2253,15 +2272,85 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
           c.drawImage(found_, 0, 0);
         }
         const bounds = scanMaskBounds(mask);
-        if (!bounds) throw new Error(`Nichts gefunden für „${prompt}“.`);
-        commitSelection(mask, bounds, `Auswahl: ${prompt}`);
+        if (!bounds) throw new Error(`Nichts gefunden für „${what}“.`);
+        commitSelection(mask, bounds, `Auswahl: ${what}`);
         setTool('select-brush');
-        say(`„${prompt}“ ausgewählt (${found} ${found === 1 ? 'Objekt' : 'Objekte'}).`);
+        say(`„${what}“ ausgewählt (${found} ${found === 1 ? 'Objekt' : 'Objekte'}).`);
       } finally {
         setBusy(null);
       }
       await settle();
       return { selection: describeDoc(requireDoc()).selection, objects: found };
+    },
+    /** Polygon lasso from points (normalized or px). */
+    [PHOTO_LIVE.selectionPolygon]: async (args) => {
+      const d = requireDoc();
+      const pixels = args.units === 'pixels';
+      const pts = (Array.isArray(args.points) ? args.points as unknown[] : []).map((pt) => toDocPoint(pt, d.width, d.height, pixels)).filter((p): p is Point => Boolean(p));
+      if (pts.length < 3) throw new Error('points braucht mindestens 3 Punkte [[x, y], …].');
+      const combine = (['new', 'add', 'subtract', 'intersect'].includes(args.combine) ? args.combine : 'new') as SelectionMode;
+      const mask = combineMask(store.get(d.selection?.pixelKey), d.width, d.height, { kind: 'poly', points: pts }, d.selection ? combine : 'new', Math.max(0, Number(args.feather ?? 1)));
+      const bounds = scanMaskBounds(mask);
+      if (!bounds) throw new Error('Polygon ergibt keine Auswahl.');
+      commitSelection(mask, bounds, 'Polygon-Lasso');
+      setTool('select-brush');
+      await settle();
+      return { selection: describeDoc(requireDoc()).selection };
+    },
+    /** Magic wand / colour range on the visible image. */
+    [PHOTO_LIVE.selectionColor]: async (args) => {
+      const d = requireDoc();
+      const p = toDocPoint(args.point, d.width, d.height, args.units === 'pixels');
+      if (!p) throw new Error('point fehlt: [x, y].');
+      const { canvas: flat } = await flattenedPayload(d);
+      const src = ctx2d(flat, true).getImageData(0, 0, flat.width, flat.height);
+      const alpha = colorSelect({ width: src.width, height: src.height, data: src.data }, p.x * (flat.width / d.width), p.y * (flat.height / d.height), Number(args.tolerance ?? 32), args.contiguous !== false);
+      const found = makeCanvas(flat.width, flat.height);
+      const img = ctx2d(found).createImageData(flat.width, flat.height);
+      for (let i = 0; i < alpha.length; i += 1) { img.data[i * 4] = 255; img.data[i * 4 + 1] = 255; img.data[i * 4 + 2] = 255; img.data[i * 4 + 3] = alpha[i]; }
+      ctx2d(found).putImageData(img, 0, 0);
+      const feather = Math.max(0, Number(args.feather ?? 1));
+      const sized = found.width === d.width && found.height === d.height ? found : scaleCanvas(found, d.width, d.height);
+      const shaped = feather > 0 ? featherMask(sized, feather) : sized;
+      const combine = (['new', 'add', 'subtract', 'intersect'].includes(args.combine) ? args.combine : 'new') as SelectionMode;
+      const prev = store.get(d.selection?.pixelKey);
+      let mask = shaped;
+      if (prev && combine !== 'new') {
+        mask = cloneCanvas(prev);
+        const c = ctx2d(mask);
+        c.globalCompositeOperation = combine === 'subtract' ? 'destination-out' : combine === 'intersect' ? 'destination-in' : 'source-over';
+        c.drawImage(shaped, 0, 0);
+      }
+      const bounds = scanMaskBounds(mask);
+      if (!bounds) throw new Error('Keine passenden Pixel.');
+      commitSelection(mask, bounds, args.contiguous === false ? 'Farbbereich' : 'Zauberstab');
+      setTool('select-brush');
+      await settle();
+      return { selection: describeDoc(requireDoc()).selection };
+    },
+    /** Grow / shrink / feather / invert the current selection. */
+    [PHOTO_LIVE.selectionModify]: async (args) => {
+      const d = requireDoc();
+      const prev = store.get(d.selection?.pixelKey);
+      if (!prev || !d.selection) throw new Error('Keine Auswahl.');
+      let mask = cloneCanvas(prev);
+      const amount = Math.max(-200, Math.min(200, Number(args.grow ?? 0)));
+      if (amount) {
+        const data = ctx2d(mask, true).getImageData(0, 0, mask.width, mask.height);
+        const alpha = new Uint8ClampedArray(mask.width * mask.height);
+        for (let i = 0; i < alpha.length; i += 1) alpha[i] = data.data[i * 4 + 3];
+        const next = morphMask(alpha, mask.width, mask.height, amount);
+        for (let i = 0; i < next.length; i += 1) { data.data[i * 4] = 255; data.data[i * 4 + 1] = 255; data.data[i * 4 + 2] = 255; data.data[i * 4 + 3] = next[i]; }
+        mask = makeCanvas(mask.width, mask.height);
+        ctx2d(mask).putImageData(data, 0, 0);
+      }
+      const feather = Math.max(0, Number(args.feather ?? 0));
+      if (feather > 0) mask = featherMask(mask, feather);
+      if (args.invert) mask = invertMask(mask);
+      const bounds = scanMaskBounds(mask);
+      commitSelection(bounds ? mask : null, bounds, 'Auswahl ändern');
+      await settle();
+      return { selection: describeDoc(requireDoc()).selection };
     },
     /** Paints the selection with the selection brush, stroke by stroke, visibly. */
     [PHOTO_LIVE.selectionPaint]: async (args) => {

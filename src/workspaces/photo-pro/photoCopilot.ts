@@ -29,14 +29,15 @@ const MODEL_IDS = INPAINT_MODELS.map((m) => m.id);
 export const COPILOT_TOOLS: FunctionDeclaration[] = [
   {
     name: 'select_by_description',
-    description: 'Select objects or regions by description with the SAM 3 segmentation model ("the sky", "the woman on the right", "all cars"). Best for anything with clear edges.',
+    description: 'Select objects or regions with the SAM 3 segmentation model: by description ("the sky", "the woman on the right", "all cars"), by click points on the object (label 1) or off it (label 0), and/or a box around it. Points and box are normalized 0..1 on the preview. Use points/box when a description is ambiguous or found nothing.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        prompt: { type: Type.STRING, description: 'What to select, a few English words.' },
+        prompt: { type: Type.STRING, description: 'What to select, a few English words. Optional with points or box.' },
+        points: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.NUMBER } }, description: '[[x, y, label], …]; label 1 = on the object, 0 = not.' },
+        box: { type: Type.ARRAY, items: { type: Type.NUMBER }, description: '[x0, y0, x1, y1].' },
         combine: { type: Type.STRING, enum: ['new', 'add', 'subtract', 'intersect'] },
       },
-      required: ['prompt'],
     },
   },
   {
@@ -60,6 +61,37 @@ export const COPILOT_TOOLS: FunctionDeclaration[] = [
       },
       required: ['strokes'],
     },
+  },
+  {
+    name: 'select_polygon',
+    description: 'Polygon lasso: select the area inside the points (normalized, at least 3, in order). For hard-edged areas like a wall, a window or the sky above a roofline.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        points: { type: Type.ARRAY, items: { type: Type.ARRAY, items: { type: Type.NUMBER } } },
+        combine: { type: Type.STRING, enum: ['new', 'add', 'subtract', 'intersect'] },
+      },
+      required: ['points'],
+    },
+  },
+  {
+    name: 'select_color',
+    description: 'Magic wand / colour range: select pixels similar in colour to the one at point. contiguous true = connected area only, false = everywhere in the image. tolerance 0..255 (default 32).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        point: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+        tolerance: { type: Type.NUMBER },
+        contiguous: { type: Type.BOOLEAN },
+        combine: { type: Type.STRING, enum: ['new', 'add', 'subtract', 'intersect'] },
+      },
+      required: ['point'],
+    },
+  },
+  {
+    name: 'modify_selection',
+    description: 'Refine the selection: grow (px > 0) or shrink (px < 0), feather in px, invert. Grow a few px before generative_fill so new content blends over the edge.',
+    parameters: { type: Type.OBJECT, properties: { grow: { type: Type.NUMBER }, feather: { type: Type.NUMBER }, invert: { type: Type.BOOLEAN } } },
   },
   {
     name: 'select_shape',
@@ -111,7 +143,7 @@ export const COPILOT_TOOLS: FunctionDeclaration[] = [
 export const COPILOT_SYSTEM = `You are the Photo Copilot inside a Photoshop-like editor. The user talks to you (often in German, sometimes by voice); you operate the editor with the tools.
 You see a preview of the current image. Coordinates are normalized 0..1 on that preview: x to the right, y down.
 Work like a careful retoucher:
-1. Make a selection of exactly the area to change: select_by_description for objects with clear edges (SAM 3 does the segmentation), paint_selection for loose areas or to add/remove bits, select_shape for simple regions. Combine them when needed.
+1. Make a selection of exactly the area to change: select_by_description for objects with clear edges (SAM 3, by words or by click points/box when words are ambiguous), select_polygon for hard-edged areas, select_color for evenly coloured areas (sky, wall), paint_selection for loose areas or to add/remove bits, select_shape for simple regions. Combine them and refine with modify_selection (grow a few px before filling).
 2. Then change it with generative_fill using the model that fits the job, or heal_selection to clean up. Write the fill prompt in English, concrete and visual (material, colour, light), matching the photo's light and perspective.
 3. Removing something: select it (slightly generously), then generative_fill with bria-eraser-fal or a prompt describing what should be there instead.
 Do one thing at a time and check the new preview after each step. Never invent tool results. If the request is unclear or the image has no document open, say so briefly.
@@ -129,7 +161,13 @@ export const runCopilotTool = async (host: CopilotHost, name: string, args: Reco
   const height = Number(state.active?.height) || 0;
   switch (name) {
     case 'select_by_description':
-      return { label: `Auswahl „${args.prompt}“ · SAM 3`, result: await host.invoke(PHOTO_LIVE.selectionDescribe, { prompt: args.prompt, combine: args.combine || 'new' }) };
+      return { label: `Auswahl „${args.prompt || (args.box ? 'Rahmen' : 'Klickpunkte')}“ · SAM 3`, result: await host.invoke(PHOTO_LIVE.selectionDescribe, { prompt: args.prompt, points: args.points, box: args.box, combine: args.combine || 'new' }) };
+    case 'select_polygon':
+      return { label: `Polygon-Lasso (${(args.points || []).length} Punkte)`, result: await host.invoke(PHOTO_LIVE.selectionPolygon, { points: args.points, combine: args.combine || 'new' }) };
+    case 'select_color':
+      return { label: args.contiguous === false ? 'Farbbereich' : 'Zauberstab', result: await host.invoke(PHOTO_LIVE.selectionColor, { point: args.point, tolerance: args.tolerance, contiguous: args.contiguous, combine: args.combine || 'new' }) };
+    case 'modify_selection':
+      return { label: 'Auswahl verfeinern', result: await host.invoke(PHOTO_LIVE.selectionModify, { grow: args.grow, feather: args.feather, invert: args.invert }) };
     case 'paint_selection':
       return { label: `Malt Auswahl (${(args.strokes || []).length} Striche)`, result: await host.invoke(PHOTO_LIVE.selectionPaint, { strokes: args.strokes, mode: args.mode || 'add' }) };
     case 'select_shape': {

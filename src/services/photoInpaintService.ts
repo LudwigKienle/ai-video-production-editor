@@ -109,20 +109,39 @@ export const runMaskedInpaint = async (req: MaskedInpaintRequest): Promise<strin
  * Text-prompted segmentation (Meta SAM 3 on fal): returns one mask image URL per
  * object found (white = object, black = background).
  */
-export const segmentImageByText = async (image: ImagePayload, prompt: string, opts?: { maxMasks?: number }): Promise<string[]> => {
+export type SegmentPoint = { x: number; y: number; label: 0 | 1 };
+export type SegmentBox = { x_min: number; y_min: number; x_max: number; y_max: number };
+
+/**
+ * SAM 3 segmentation by text, by clicks (points in image pixels, label 1 = object,
+ * 0 = background) and/or by boxes (image pixels). Returns white-on-black mask URLs.
+ */
+export const segmentImage = async (
+  image: ImagePayload,
+  query: { prompt?: string; points?: SegmentPoint[]; boxes?: SegmentBox[] },
+  opts?: { maxMasks?: number },
+): Promise<string[]> => {
   const model = 'fal-ai/sam-3/image';
+  const prompt = query.prompt?.trim();
+  if (!prompt && !query.points?.length && !query.boxes?.length) throw new Error('SAM 3 needs a prompt, points or a box.');
   const output = await runFalQueue(model, {
     image_url: toDataUri(image),
-    prompt,
+    ...(prompt ? { prompt } : {}),
+    ...(query.points?.length ? { point_prompts: query.points.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y), label: p.label })) } : {}),
+    ...(query.boxes?.length ? { box_prompts: query.boxes.map((b) => ({ x_min: Math.round(b.x_min), y_min: Math.round(b.y_min), x_max: Math.round(b.x_max), y_max: Math.round(b.y_max) })) } : {}),
     apply_mask: false,
-    return_multiple_masks: true,
+    return_multiple_masks: Boolean(prompt) && !query.points?.length && !query.boxes?.length,
     max_masks: Math.max(1, Math.min(10, opts?.maxMasks ?? 6)),
     output_format: 'png',
   });
-  recordUsage({ provider: 'fal', model, kind: 'image', units: 1, unitLabel: 'request', note: `SAM 3 segmentation: ${prompt}` });
+  const what = prompt || `${query.points?.length || 0} points, ${query.boxes?.length || 0} boxes`;
+  recordUsage({ provider: 'fal', model, kind: 'image', units: 1, unitLabel: 'request', note: `SAM 3 segmentation: ${what}` });
   const masks = Array.isArray((output as any)?.masks) ? ((output as any).masks as Array<{ url?: string }>).map((m) => m?.url).filter((u): u is string => Boolean(u)) : [];
   if (masks.length) return masks;
   const single = (output as any)?.image?.url;
   if (single) return [single];
-  throw new Error(`SAM 3 found nothing for "${prompt}".`);
+  throw new Error(`SAM 3 found nothing for ${prompt ? `"${prompt}"` : 'these points/box'}.`);
 };
+
+export const segmentImageByText = (image: ImagePayload, prompt: string, opts?: { maxMasks?: number }): Promise<string[]> =>
+  segmentImage(image, { prompt }, opts);

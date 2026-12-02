@@ -252,19 +252,69 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
     },
     {
       name: 'photo_selection_describe',
-      description: 'Select by description with SAM 3 (fal, spends credits): "the sky", "the man on the left", "all windows". Every matching object joins the selection; combine adds to, subtracts from or intersects the current one. The selection shows as the purple quick mask.',
+      description: 'Select with SAM 3 segmentation (fal, spends credits) by description ("the sky", "the man on the left", "all windows"), by click points (points [[x, y, 1 = include | 0 = exclude], …]) and/or a box [x0, y0, x1, y1]. Coordinates are normalized 0..1 unless units is "pixels". Look first with photo_view to place points precisely. combine adds to, subtracts from or intersects the current selection. The selection shows as the purple quick mask.',
       writes: true,
       parameters: {
         type: 'object',
         properties: {
-          prompt: { type: 'string', description: 'What to select, in a few words (English works best).' },
+          prompt: { type: 'string', description: 'What to select, in a few words (English works best). Optional when points or box are given.' },
+          points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'Click prompts [[x, y, label], …]; label 1 = on the object (default), 0 = not on it.' },
+          box: { type: 'array', items: { type: 'number' }, description: 'Bounding box [x0, y0, x1, y1] around the object.' },
+          units: { type: 'string', enum: ['normalized', 'pixels'] },
           combine: { type: 'string', enum: ['new', 'add', 'subtract', 'intersect'] },
           feather: { type: 'number', minimum: 0, description: 'Soft edge in px (default 1.5).' },
           maxMasks: { type: 'integer', minimum: 1, maximum: 10 },
         },
-        required: ['prompt'],
       },
       handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionDescribe, args, 120000),
+    },
+    {
+      name: 'photo_selection_polygon',
+      description: 'Polygon lasso: select the area inside the given points (at least 3, normalized 0..1 unless units is "pixels"). Good for hard-edged areas (walls, sky above a roofline, a window). combine with the current selection; feather softens the edge in px.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[[x, y], …] corners in order.' },
+          units: { type: 'string', enum: ['normalized', 'pixels'] },
+          combine: { type: 'string', enum: ['new', 'add', 'subtract', 'intersect'] },
+          feather: { type: 'number', minimum: 0 },
+        },
+        required: ['points'],
+      },
+      handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionPolygon, args, 30000),
+    },
+    {
+      name: 'photo_selection_color',
+      description: 'Magic wand / colour range on the visible image: picks the colour at point and selects similar pixels within tolerance (0..255, default 32). contiguous true = only the connected area (magic wand), false = every matching pixel in the image (colour range). Free, runs locally.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          point: { type: 'array', items: { type: 'number' }, description: '[x, y] sample point.' },
+          units: { type: 'string', enum: ['normalized', 'pixels'] },
+          tolerance: { type: 'number', minimum: 0, maximum: 255 },
+          contiguous: { type: 'boolean' },
+          combine: { type: 'string', enum: ['new', 'add', 'subtract', 'intersect'] },
+          feather: { type: 'number', minimum: 0 },
+        },
+        required: ['point'],
+      },
+      handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionColor, args, 60000),
+    },
+    {
+      name: 'photo_selection_modify',
+      description: 'Refine the current selection: grow (px > 0) or shrink (px < 0), feather (soft edge in px) and/or invert. Grow a few px before generative fill so the new content blends over the old edge.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          grow: { type: 'number', minimum: -200, maximum: 200 },
+          feather: { type: 'number', minimum: 0 },
+          invert: { type: 'boolean' },
+        },
+      },
+      handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionModify, args, 60000),
     },
     {
       name: 'photo_selection_paint',
