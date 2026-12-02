@@ -161,11 +161,41 @@ const INSTRUCTIONS = [
 ].join(' ');
 
 /** Tools the main process answers itself (they need Electron APIs the renderer lacks). */
+const SCREENSHOT_PROPS = {
+  maxWidth: { type: 'integer', minimum: 200, maximum: 4096, description: 'Largest image width in px (default 1600; element/region shots default to their own size up to 1600).' },
+  workspace: { type: 'string', description: 'Open this page first (id from workspace_list, e.g. EDIT, TRIM, COLOR, SOUND, SET_DESIGN, IMPORT, PROJECT).' },
+  workspaces: { type: 'array', items: { type: 'string' }, description: 'Capture several pages in one call (one image each). The page that was open before is restored afterwards.' },
+  target: { type: 'string', description: 'Only this UI element: a data-automation-id (e.g. "pp.program.canvas", "cut-viewer-source") or a CSS selector. studio_ui_elements lists the ids that are on screen.' },
+  text: { type: 'string', description: 'Only the smallest visible element whose text contains this (case-insensitive), e.g. a panel title or button label.' },
+  region: {
+    type: 'object',
+    description: 'Only this rectangle of the window in CSS px (x, y from the top-left).',
+    properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' } },
+    required: ['x', 'y', 'width', 'height'],
+  },
+  padding: { type: 'integer', minimum: 0, maximum: 400, description: 'Extra px around target/text (default 8).' },
+  settleMs: { type: 'integer', minimum: 0, maximum: 10000, description: 'Wait after switching pages before capturing (default 600 ms).' },
+  format: { type: 'string', enum: ['jpeg', 'png'], description: 'jpeg (default, small) or png (lossless, for text and fine UI details).' },
+};
+
 const BUILTIN_TOOLS = [
   {
     name: 'studio_screenshot',
-    description: 'Screenshot of the editor window as the user sees it right now (any page: timeline, Project Space, photo editor, previs, settings …). Use it to get context before acting and to check the result afterwards. maxWidth limits the image width (default 1600 px).',
-    inputSchema: { type: 'object', properties: { maxWidth: { type: 'integer', minimum: 400, maximum: 2880 } } },
+    description: 'Screenshot of the editor as the user sees it: the whole window, one page (workspace), several pages at once (workspaces), one UI element (target = data-automation-id or CSS selector, or text = visible label), or a pixel region. Use it before acting and to check every result. Combine with studio_ui_elements to find targets.',
+    inputSchema: { type: 'object', properties: SCREENSHOT_PROPS },
+  },
+  {
+    name: 'studio_ui_elements',
+    description: 'List the UI elements currently on screen that have a data-automation-id (id, tag, short text, rectangle in CSS px), so studio_screenshot can capture exactly one of them. Optional filter (substring of id or text) and limit (default 150). Optionally open a workspace first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filter: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 1000 },
+        workspace: { type: 'string' },
+        settleMs: { type: 'integer', minimum: 0, maximum: 10000 },
+      },
+    },
   },
 ];
 
@@ -177,21 +207,129 @@ const editorWindow = () => {
     || null;
 };
 
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Renderer-side lookup of an element rectangle (CSS px, viewport) by automation id, selector or text. */
+const LOCATE_SCRIPT = (query) => `(() => {
+  const q = ${JSON.stringify(query)};
+  const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 1 && r.height > 1 && cs.visibility !== 'hidden' && cs.display !== 'none' && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+  let el = null;
+  if (q.target) {
+    const byId = Array.from(document.querySelectorAll('[data-automation-id]')).filter((node) => node.getAttribute('data-automation-id') === q.target);
+    el = byId.find(visible) || byId[0] || null;
+    if (!el) { try { const all = Array.from(document.querySelectorAll(q.target)); el = all.find(visible) || all[0] || null; } catch (e) { /* not a selector */ } }
+  } else if (q.text) {
+    const needle = q.text.toLowerCase();
+    let best = null; let bestArea = Infinity;
+    for (const node of document.querySelectorAll('body *')) {
+      if (!visible(node)) continue;
+      const own = (node.innerText || node.getAttribute('aria-label') || node.getAttribute('title') || '').toLowerCase();
+      if (!own.includes(needle)) continue;
+      const r = node.getBoundingClientRect(); const area = r.width * r.height;
+      if (area < bestArea) { best = node; bestArea = area; }
+    }
+    el = best;
+  }
+  if (!el) return null;
+  try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* ignore */ }
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, width: r.width, height: r.height, id: el.getAttribute('data-automation-id') || null, tag: el.tagName.toLowerCase() };
+})()`;
+
+const LIST_SCRIPT = (filter, limit) => `(() => {
+  const f = ${JSON.stringify((filter || '').toLowerCase())};
+  const out = [];
+  for (const el of document.querySelectorAll('[data-automation-id]')) {
+    const r = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+    if (r.width < 2 || r.height < 2 || cs.visibility === 'hidden' || cs.display === 'none' || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) continue;
+    const id = el.getAttribute('data-automation-id');
+    const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
+    if (f && !id.toLowerCase().includes(f) && !text.toLowerCase().includes(f)) continue;
+    out.push({ id, tag: el.tagName.toLowerCase(), text, x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
+    if (out.length >= ${Math.max(1, Math.min(1000, Number(limit) || 150))}) break;
+  }
+  return { viewport: { width: innerWidth, height: innerHeight }, count: out.length, elements: out };
+})()`;
+
+const activeWorkspaceId = async () => {
+  try {
+    const info = await callTool('workspace_list', {}, 'mcp');
+    return (info && info.activeWorkspace) || null;
+  } catch {
+    return null;
+  }
+};
+
+const openWorkspace = async (workspace, settleMs) => {
+  await callTool('workspace_open', { workspace }, 'mcp');
+  await delay(settleMs);
+};
+
+/** One capture of the window or a rectangle of it (CSS px). */
+const captureImage = async (target, args, label) => {
+  const zoom = target.webContents.getZoomFactor() || 1;
+  let rect = null;
+  let note = '';
+  const padding = Math.max(0, Math.min(400, Number.isFinite(Number(args.padding)) ? Number(args.padding) : 8));
+  if (args.target || args.text) {
+    const found = await target.webContents.executeJavaScript(LOCATE_SCRIPT({ target: args.target || null, text: args.text || null }), true);
+    if (!found) throw new Error(`UI element not found: ${args.target || `text "${args.text}"`}. studio_ui_elements lists what is on screen.`);
+    await delay(80); // scrollIntoView
+    rect = { x: found.x - padding, y: found.y - padding, width: found.width + padding * 2, height: found.height + padding * 2 };
+    note = ` element ${found.id || found.tag}`;
+  } else if (args.region) {
+    rect = { x: Number(args.region.x), y: Number(args.region.y), width: Number(args.region.width), height: Number(args.region.height) };
+    note = ' region';
+  }
+  const [contentWidth, contentHeight] = target.getContentSize();
+  let captureRect;
+  if (rect) {
+    const x = Math.max(0, Math.floor(rect.x * zoom));
+    const y = Math.max(0, Math.floor(rect.y * zoom));
+    const right = Math.min(contentWidth, Math.ceil((rect.x + rect.width) * zoom));
+    const bottom = Math.min(contentHeight, Math.ceil((rect.y + rect.height) * zoom));
+    if (right - x < 2 || bottom - y < 2) throw new Error('The requested area is outside the window.');
+    captureRect = { x, y, width: right - x, height: bottom - y };
+  }
+  let image = captureRect ? await target.webContents.capturePage(captureRect) : await target.webContents.capturePage();
+  const size = image.getSize();
+  const maxWidth = Math.max(200, Math.min(4096, Number(args.maxWidth) || 1600));
+  if (size.width > maxWidth) image = image.resize({ width: maxWidth, quality: 'good' });
+  const shown = image.getSize();
+  const png = args.format === 'png';
+  const where = captureRect ? ` at x=${Math.round(captureRect.x / zoom)} y=${Math.round(captureRect.y / zoom)} (CSS px)` : '';
+  return [
+    { type: 'text', text: `${label}${note}${where}: ${size.width}×${size.height}, shown at ${shown.width}×${shown.height}.` },
+    { type: 'image', data: (png ? image.toPNG() : image.toJPEG(85)).toString('base64'), mimeType: png ? 'image/png' : 'image/jpeg' },
+  ];
+};
+
 const runBuiltinTool = async (name, args = {}) => {
+  const target = editorWindow();
+  if (!target) throw new Error('No editor window.');
+  const settleMs = Math.max(0, Math.min(10000, Number.isFinite(Number(args.settleMs)) ? Number(args.settleMs) : 600));
   if (name === 'studio_screenshot') {
-    const target = editorWindow();
-    if (!target) throw new Error('No editor window.');
-    let image = await target.webContents.capturePage();
-    const size = image.getSize();
-    const maxWidth = Math.max(400, Math.min(2880, Number(args.maxWidth) || 1600));
-    if (size.width > maxWidth) image = image.resize({ width: maxWidth, quality: 'good' });
-    const shown = image.getSize();
-    return {
-      __mcpContent: [
-        { type: 'text', text: `Editor window "${target.getTitle()}" (${size.width}×${size.height}, shown at ${shown.width}×${shown.height}).` },
-        { type: 'image', data: image.toJPEG(82).toString('base64'), mimeType: 'image/jpeg' },
-      ],
-    };
+    const pages = Array.isArray(args.workspaces) ? args.workspaces.filter(Boolean).map(String) : [];
+    if (pages.length > 0) {
+      const before = await activeWorkspaceId();
+      const content = [];
+      try {
+        for (const page of pages.slice(0, 20)) {
+          await openWorkspace(page, settleMs);
+          content.push(...await captureImage(target, args, `Page ${page}`));
+        }
+      } finally {
+        if (before && before !== pages[pages.length - 1]) await callTool('workspace_open', { workspace: before }, 'mcp').catch(() => undefined);
+      }
+      return { __mcpContent: content };
+    }
+    if (args.workspace) await openWorkspace(String(args.workspace), settleMs);
+    return { __mcpContent: await captureImage(target, args, `Editor window "${target.getTitle()}"`) };
+  }
+  if (name === 'studio_ui_elements') {
+    if (args.workspace) await openWorkspace(String(args.workspace), settleMs);
+    const result = await target.webContents.executeJavaScript(LIST_SCRIPT(args.filter, args.limit), true);
+    return { __mcpContent: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   }
   throw new Error(`Unknown tool: ${name}`);
 };

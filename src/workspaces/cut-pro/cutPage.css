@@ -217,7 +217,8 @@
 .cutp-clip__thumbs { position: absolute; left: 0; right: 0; top: 13px; bottom: 30%; background-repeat: repeat-x; background-size: auto 100%; opacity: 0.9; }
 .cutp-clip__name { position: absolute; left: 4px; right: 4px; top: 0; height: 13px; font-size: 10px; line-height: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; text-shadow: 0 1px 1px #000; }
 .cutp-clip__wave { position: absolute; left: 0; bottom: 0; width: 100%; height: 30%; fill: rgb(170 230 200 / 0.75); background: rgb(0 0 0 / 0.25); }
-.cutp-clip__wave--full { top: 13px; height: auto; background: transparent; fill: rgb(170 240 205 / 0.85); }
+/* Explicit height: with height:auto the SVG keeps its viewBox ratio and grows far taller than the clip (only the empty top showed). */
+.cutp-clip__wave--full { top: 13px; height: calc(100% - 13px); background: transparent; fill: rgb(170 240 205 / 0.85); }
 .cutp-clip__fx { position: absolute; right: 0; top: 13px; bottom: 0; background: linear-gradient(to bottom right, transparent 48%, rgb(255 255 255 / 0.6) 50%, transparent 52%), rgb(255 255 255 / 0.18); border-left: 1px solid rgb(255 255 255 / 0.5); }
 .cutp-clip__edge { position: absolute; top: 0; bottom: 0; width: 4px; background: var(--cutp-trim); }
 .cutp-clip__edge--in { left: 0; }
