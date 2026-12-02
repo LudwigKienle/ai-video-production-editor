@@ -33,6 +33,8 @@ export const PHOTO_LIVE = {
   historyRedo: 'photo.history.redo',
   historyJump: 'photo.history.jump',
   exportToMedia: 'photo.export.media',
+  view: 'photo.view',
+  copilotRun: 'photo.copilot.run',
 } as const;
 
 export const ADJUSTMENT_TYPES = Object.keys(ADJUSTMENT_LABELS) as AdjustmentType[];

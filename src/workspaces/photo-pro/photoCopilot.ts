@@ -115,7 +115,10 @@ Work like a careful retoucher:
 2. Then change it with generative_fill using the model that fits the job, or heal_selection to clean up. Write the fill prompt in English, concrete and visual (material, colour, light), matching the photo's light and perspective.
 3. Removing something: select it (slightly generously), then generative_fill with bria-eraser-fal or a prompt describing what should be there instead.
 Do one thing at a time and check the new preview after each step. Never invent tool results. If the request is unclear or the image has no document open, say so briefly.
-When finished, reply in the user's language in one or two short sentences: what you did and with which model.`;
+Talk like a live assistant whose words are read aloud: together with every tool call, write one short sentence in the user's language saying what you are doing now ("Ich markiere den Himmel mit SAM 3."). No lists, no markdown.
+When finished, reply in the user's language in one or two short sentences: what you did and with which model. If the user only chats or asks a question, just answer briefly without tools.`;
+
+export type CopilotTurn = { role: 'user' | 'model'; text: string };
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -163,7 +166,15 @@ const compact = (value: unknown) => {
 export const runPhotoCopilot = async (
   host: CopilotHost,
   request: { text?: string; audio?: CopilotImage },
-  opts?: { onStep?: (step: CopilotStep) => void; maxSteps?: number; signal?: { cancelled: boolean } },
+  opts?: {
+    onStep?: (step: CopilotStep) => void;
+    /** Narration the model writes alongside its tool calls ("Ich markiere jetzt …"). */
+    onSay?: (text: string) => void;
+    /** Earlier turns of this conversation, as plain text. */
+    history?: CopilotTurn[];
+    maxSteps?: number;
+    signal?: { cancelled: boolean };
+  },
 ): Promise<string> => {
   const preview = await host.preview();
   const userParts: any[] = [];
@@ -171,13 +182,19 @@ export const runPhotoCopilot = async (
   if (request.audio) userParts.push({ text: 'The request is in this voice recording:' }, { inlineData: { mimeType: request.audio.mimeType, data: request.audio.base64 } });
   userParts.push({ text: `Editor state: ${JSON.stringify(compact(host.state()))}` });
   if (preview) userParts.push({ text: 'Current image:' }, { inlineData: { mimeType: preview.mimeType, data: preview.base64 } });
-  const contents: any[] = [{ role: 'user', parts: userParts }];
+  const contents: any[] = [
+    ...(opts?.history || []).filter((turn) => turn.text.trim()).map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] })),
+    { role: 'user', parts: userParts },
+  ];
+  // Gemini wants the conversation to start with a user turn.
+  while (contents.length > 1 && contents[0].role !== 'user') contents.shift();
   const maxSteps = opts?.maxSteps ?? 10;
   for (let step = 0; step < maxSteps; step += 1) {
     if (opts?.signal?.cancelled) return 'Abgebrochen.';
     const { content, functionCalls, text } = await runGeminiAgentStep(contents, COPILOT_TOOLS, COPILOT_SYSTEM);
     contents.push(content);
     if (!functionCalls.length) return text.trim() || 'Fertig.';
+    if (text.trim()) opts?.onSay?.(text.trim());
     const responses: any[] = [];
     for (const call of functionCalls) {
       const name = String(call.name || '');

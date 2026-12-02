@@ -235,3 +235,5 @@
 .psx-copilot__mic { width: 30px; height: 30px; border-radius: 50%; border: 0; background: #9646ff; color: white; display: grid; place-items: center; cursor: pointer; flex: none; }
 .psx-copilot__mic--on { background: #ff3b5c; box-shadow: 0 0 0 6px rgba(255, 59, 92, 0.25); }
 .psx-copilot__mic:disabled { opacity: 0.4; cursor: default; }
+.psx-copilot__toggle { display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); color: #9a9aa3; border-radius: 999px; padding: 2px 7px; font-size: 10px; cursor: pointer; }
+.psx-copilot__toggle--on { background: rgba(150, 70, 255, 0.22); border-color: rgba(150, 70, 255, 0.5); color: #e2d4ff; }

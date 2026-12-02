@@ -294,6 +294,30 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
       handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionPaint, args, 120000),
     },
     {
+      name: 'photo_view',
+      description: 'Look at the current image: returns a JPEG preview of all visible layers (max side maxSize px, default 1024) plus the document size. Normalized coordinates for photo_selection_paint refer to this picture.',
+      parameters: { type: 'object', properties: { maxSize: { type: 'integer', minimum: 256, maximum: 2048 } } },
+      handler: async (args, ctx) => {
+        const view = await live(ctx, PHOTO_LIVE.view, args, 30000);
+        return {
+          width: view.width,
+          height: view.height,
+          __mcpContent: [
+            { type: 'text', text: `Document ${view.width}×${view.height}px (preview ${view.previewWidth}×${view.previewHeight}).` },
+            { type: 'image', data: String(view.base64), mimeType: String(view.mimeType || 'image/jpeg') },
+          ],
+        };
+      },
+    },
+    {
+      name: 'photo_copilot_run',
+      description: 'Hand a request to the in-app Photo Copilot (Gemini orchestrating SAM 3, the selection brush and the inpaint models), e.g. "Mach den Himmel zu einem Sonnenuntergang". The panel opens, the user watches and hears each step; returns the reply and the steps. Spends provider credits.',
+      writes: true,
+      cost: 'paid',
+      parameters: { type: 'object', properties: { text: { type: 'string', description: 'The request, in the user\'s words.' } }, required: ['text'] },
+      handler: (args, ctx) => live(ctx, PHOTO_LIVE.copilotRun, args, 600000),
+    },
+    {
       name: 'photo_generative_fill',
       description: 'Generative fill of the current selection (or heal: true to reconstruct it) with Nano Banana Pro / Nano Banana 2 (FAL) / Flux 2 Pro / Z-Turbo; the result is added as a new layer clipped to the selection. expandPadding > 0 first grows the canvas and fills the new border. Spends provider credits.',
       writes: true,

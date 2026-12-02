@@ -37,7 +37,7 @@ import { ColorPanel, Dialog, HistoryPanel, SwatchesPanel } from './photo-pro/pan
 import type { DialogSpec } from './photo-pro/panels.tsx';
 import { PixelStore } from './photo-pro/pixelStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
-import PhotoCopilot from './photo-pro/PhotoCopilot.tsx';
+import PhotoCopilot, { type CopilotApi } from './photo-pro/PhotoCopilot.tsx';
 import type { CopilotHost } from './photo-pro/photoCopilot.ts';
 import {
   canMergeDown, createDoc, docPixelKeys, docReducer, getActiveLayer, makeAdjustmentLayer, makeRasterLayer,
@@ -233,6 +233,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const [fxError, setFxError] = useState<string | null>(null);
   const [taskPrompt, setTaskPrompt] = useState('');
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const copilotApiRef = useRef<CopilotApi | null>(null);
   /** What generative fill shows the model: every visible layer, or the active layer and the ones below it. */
   const [inpaintSampling, setInpaintSampling] = useState<'all' | 'below'>('all');
 
@@ -2366,6 +2367,23 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       await settle();
       return liveRef.current[PHOTO_LIVE.state]({});
     },
+    [PHOTO_LIVE.view]: async (args) => {
+      const d = requireDoc();
+      const max = Math.max(256, Math.min(2048, Number(args.maxSize) || 1024));
+      const { canvas } = await flattenedPayload(d, max);
+      const jpeg = canvasPayload(canvas, 'image/jpeg');
+      if (!jpeg) fail('Vorschau konnte nicht erzeugt werden.');
+      return { base64: jpeg!.base64, mimeType: jpeg!.mimeType, width: d.width, height: d.height, previewWidth: canvas.width, previewHeight: canvas.height };
+    },
+    [PHOTO_LIVE.copilotRun]: async (args) => {
+      const text = typeof args.text === 'string' ? args.text.trim() : '';
+      if (!text) fail('text fehlt.');
+      setCopilotOpen(true);
+      const started = Date.now();
+      while (!copilotApiRef.current && Date.now() - started < 3000) await new Promise((r) => setTimeout(r, 50));
+      if (!copilotApiRef.current) fail('Copilot konnte nicht geöffnet werden.');
+      return copilotApiRef.current!.run(text);
+    },
     [PHOTO_LIVE.exportToMedia]: async (args) => {
       requireDoc();
       const item = await exportToMedia(typeof args.name === 'string' && args.name ? args.name : undefined);
@@ -2721,7 +2739,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
               </div>
             )}
             {busy && <div className="psx-busy" data-automation-id="photo.busy"><span className="psx-spinner" /> {busy}</div>}
-            {copilotOpen && <PhotoCopilot host={copilotHost} hasDoc={hasDoc} onClose={() => setCopilotOpen(false)} />}
+            {copilotOpen && <PhotoCopilot host={copilotHost} hasDoc={hasDoc} apiRef={copilotApiRef} onClose={() => setCopilotOpen(false)} />}
             {showTaskbar && (
               <div className="psx-taskbar" onPointerDown={(e) => e.stopPropagation()} data-automation-id="photo.taskbar">
                 {hasSel ? (
