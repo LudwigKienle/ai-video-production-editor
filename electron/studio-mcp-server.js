@@ -160,6 +160,42 @@ const INSTRUCTIONS = [
   'Prefer these tools over editing project files on disk.',
 ].join(' ');
 
+/** Tools the main process answers itself (they need Electron APIs the renderer lacks). */
+const BUILTIN_TOOLS = [
+  {
+    name: 'studio_screenshot',
+    description: 'Screenshot of the editor window as the user sees it right now (any page: timeline, Project Space, photo editor, previs, settings …). Use it to get context before acting and to check the result afterwards. maxWidth limits the image width (default 1600 px).',
+    inputSchema: { type: 'object', properties: { maxWidth: { type: 'integer', minimum: 400, maximum: 2880 } } },
+  },
+];
+
+const editorWindow = () => {
+  const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+  return windows.find((w) => /studio\.html|index\.html|localhost:\d+\/?$/.test(w.webContents.getURL()) && w.isVisible())
+    || windows.find((w) => w.isVisible())
+    || windows[0]
+    || null;
+};
+
+const runBuiltinTool = async (name, args = {}) => {
+  if (name === 'studio_screenshot') {
+    const target = editorWindow();
+    if (!target) throw new Error('No editor window.');
+    let image = await target.webContents.capturePage();
+    const size = image.getSize();
+    const maxWidth = Math.max(400, Math.min(2880, Number(args.maxWidth) || 1600));
+    if (size.width > maxWidth) image = image.resize({ width: maxWidth, quality: 'good' });
+    const shown = image.getSize();
+    return {
+      __mcpContent: [
+        { type: 'text', text: `Editor window "${target.getTitle()}" (${size.width}×${size.height}, shown at ${shown.width}×${shown.height}).` },
+        { type: 'image', data: image.toJPEG(82).toString('base64'), mimeType: 'image/jpeg' },
+      ],
+    };
+  }
+  throw new Error(`Unknown tool: ${name}`);
+};
+
 const textResult = (result) => (typeof result === 'string' ? result : JSON.stringify(result ?? { ok: true }, null, 2));
 
 const handleRpc = async (message, context = {}) => {
@@ -180,9 +216,18 @@ const handleRpc = async (message, context = {}) => {
       return rpcResult(id, {});
     case 'tools/list':
       await waitForTools();
-      return rpcResult(id, { tools });
+      return rpcResult(id, { tools: [...tools, ...BUILTIN_TOOLS] });
     case 'tools/call': {
       const name = params && params.name;
+      if (BUILTIN_TOOLS.some((tool) => tool.name === name)) {
+        try {
+          const result = await runBuiltinTool(name, params.arguments || {});
+          recordActivity({ callId: `builtin-${++callSeq}`, tool: name, source: 'mcp', client: labelForClient(sessions.get(context.sessionId) || null), ok: true });
+          return rpcResult(id, { content: result.__mcpContent, isError: false });
+        } catch (error) {
+          return rpcResult(id, { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true });
+        }
+      }
       await waitForTools();
       const known = tools.find((tool) => tool.name === name);
       if (!known) return rpcError(id, -32602, `Unknown tool: ${name}`);

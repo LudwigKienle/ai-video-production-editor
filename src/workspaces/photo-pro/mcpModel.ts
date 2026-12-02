@@ -34,6 +34,8 @@ export const PHOTO_LIVE = {
   historyJump: 'photo.history.jump',
   exportToMedia: 'photo.export.media',
   view: 'photo.view',
+  paint: 'photo.paint',
+  fill: 'photo.fill',
   copilotRun: 'photo.copilot.run',
 } as const;
 

@@ -275,6 +275,8 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const pointerRef = useRef<Point | null>(null);
   const pinnedRef = useRef(new Set<string>());
   const cloneSourceRef = useRef<Point | null>(null);
+  /** Brush colour for agent strokes (MCP photo_paint) without touching the user's foreground colour. */
+  const paintColorRef = useRef<string | null>(null);
   const lastPaintRef = useRef<Point | null>(null);
   const edgesRef = useRef<{ canvas: HTMLCanvasElement; key: string } | null>(null);
   const antsPhaseRef = useRef(0);
@@ -1568,7 +1570,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       }
       const base = store.get(layer.pixelKey);
       const { key, canvas } = store.copy(layer.pixelKey);
-      const color = t === 'brush' ? fg : t === 'burn' ? '#000000' : '#ffffff';
+      const color = t === 'brush' ? (paintColorRef.current || fg) : t === 'burn' ? '#000000' : '#ffffff';
       st = {
         tool: t, target: 'layer', mode: t === 'eraser' ? 'erase' : t === 'dodge' || t === 'burn' ? 'dodge' : 'add', layerId: layer.id, key, base, working: canvas,
         buffer: makeCanvas(canvas.width, canvas.height), offset: { x: layer.x, y: layer.y }, dab: makeDab(b.size, b.hardness, color),
@@ -2301,6 +2303,81 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         brushRef.current = userBrush;
       }
       return { selection: describeDoc(requireDoc()).selection };
+    },
+    /** Paints on a layer with brush / eraser / dodge / burn / clone stamp, stroke by stroke, visibly. */
+    [PHOTO_LIVE.paint]: async (args) => {
+      const d0 = requireDoc();
+      if (quickMaskRef.current) throw new Error('Maskierungsmodus ist aktiv – erst beenden (photo_selection_paint malt die Auswahl).');
+      const toolId = (['brush', 'eraser', 'dodge', 'burn', 'clone-stamp'].includes(String(args.tool)) ? String(args.tool) : 'brush') as ToolId;
+      const strokes = Array.isArray(args.strokes) ? args.strokes as Array<Record<string, any>> : [];
+      if (!strokes.length) throw new Error('strokes fehlt: [{ points: [[x, y], …], size?, color?, opacity? }].');
+      if (args.newLayer) {
+        await liveRef.current[PHOTO_LIVE.layerAdd]({ kind: 'raster', name: typeof args.layerName === 'string' && args.layerName ? args.layerName : 'Gemalt' });
+        await settle();
+      } else if (typeof args.layerId === 'string') {
+        await selectFor(args.layerId);
+      }
+      const pixels = args.units === 'pixels';
+      const d = requireDoc();
+      const long = Math.max(d.width, d.height);
+      const toDoc = (pt: Point) => (pixels ? pt : { x: pt.x * d.width, y: pt.y * d.height });
+      if (toolId === 'clone-stamp') {
+        const src = Array.isArray(args.source) ? { x: Number(args.source[0]), y: Number(args.source[1]) } : null;
+        if (!src || !Number.isFinite(src.x) || !Number.isFinite(src.y)) throw new Error('clone-stamp braucht source: [x, y].');
+        cloneSourceRef.current = toDoc(src);
+      }
+      setTool(toolId);
+      toolRef.current = toolId;
+      const userBrush = brushRef.current;
+      const clamp01 = (v: unknown, fallback: number) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1, n > 1 ? n / 100 : n)) : fallback; };
+      const frame = () => new Promise<void>((resolve) => window.setTimeout(resolve, 12));
+      let painted = 0;
+      try {
+        for (const stroke of strokes) {
+          const pts = (Array.isArray(stroke.points) ? stroke.points : [])
+            .map((pt: unknown) => (Array.isArray(pt) ? { x: Number(pt[0]), y: Number(pt[1]) } : null))
+            .filter((pt: Point | null): pt is Point => Boolean(pt) && Number.isFinite(pt!.x) && Number.isFinite(pt!.y))
+            .map(toDoc);
+          if (!pts.length) continue;
+          const rawSize = Number(stroke.size ?? args.size);
+          const size = Number.isFinite(rawSize) && rawSize > 0 ? (pixels || rawSize > 1 ? rawSize : rawSize * long) : Math.max(4, Math.round(long * 0.02));
+          brushRef.current = {
+            ...userBrush,
+            size: Math.max(1, size),
+            hardness: clamp01(stroke.hardness ?? args.hardness, 0.6),
+            opacity: clamp01(stroke.opacity ?? args.opacity, 1),
+            flow: clamp01(stroke.flow ?? args.flow, toolId === 'dodge' || toolId === 'burn' ? 0.25 : 1),
+          };
+          paintColorRef.current = typeof (stroke.color ?? args.color) === 'string' ? String(stroke.color ?? args.color) : null;
+          if (!beginPaint(pts[0], { altKey: false, shiftKey: false } as React.PointerEvent)) throw new Error(`${TOOL_INFO[toolId].label} konnte nicht starten (Rasterebene aktiv?).`);
+          if (pts.length === 1) paintTo({ x: pts[0].x + 0.01, y: pts[0].y });
+          for (let i = 1; i < pts.length; i += 1) {
+            const a = pts[i - 1];
+            const b = pts[i];
+            const steps = Math.max(1, Math.min(32, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(3, size * 0.5))));
+            for (let k = 1; k <= steps; k += 1) {
+              paintTo({ x: a.x + ((b.x - a.x) * k) / steps, y: a.y + ((b.y - a.y) * k) / steps });
+              if (args.animate !== false) await frame();
+            }
+          }
+          endPaint();
+          painted += 1;
+          await settle();
+        }
+      } finally {
+        brushRef.current = userBrush;
+        paintColorRef.current = null;
+      }
+      return { painted, tool: toolId, ...layersResult() };
+    },
+    /** Fills the selection (or the whole layer) on the active raster layer with a colour. */
+    [PHOTO_LIVE.fill]: async (args) => {
+      requireDoc();
+      if (typeof args.layerId === 'string') await selectFor(args.layerId);
+      const color = typeof args.color === 'string' && args.color ? args.color : fg;
+      fillSelection(color);
+      await settle();
+      return layersResult();
     },
     [PHOTO_LIVE.generativeFill]: async (args) => {
       requireDoc();
