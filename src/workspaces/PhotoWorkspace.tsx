@@ -12,10 +12,11 @@
  * Media Bin.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FilePlus, FolderOpen, History as HistoryIcon, Palette, SlidersHorizontal, Sparkles, WandSparkles, X } from 'lucide-react';
+import { FilePlus, FolderOpen, History as HistoryIcon, Mic, Palette, SlidersHorizontal, Sparkles, WandSparkles, X } from 'lucide-react';
 import { MediaItem } from '../types';
 import { inpaintWithNanoBanana, inpaintWithFlux2Pro, inpaintWithZTurboInpaint, removeBackgroundWithRembg } from '../services/replicateService';
-import { editImageWithFalNanoBanana2 } from '../services/falAiService';
+import { runMaskedInpaint, segmentImageByText } from '../services/photoInpaintService';
+import { DEFAULT_INPAINT_MODEL, INPAINT_MODELS, defaultInpaintResolution, inpaintModelInfo, isInpaintModelId, type InpaintModelId } from './photo-pro/inpaintModels.ts';
 import { gradeImageFromPrompt, matchReferenceGrade } from '../services/geminiService';
 import { fileToBase64 } from '../utils/helpers';
 import FxStackPanel from '../fx/ui/FxStackPanel';
@@ -36,6 +37,8 @@ import { ColorPanel, Dialog, HistoryPanel, SwatchesPanel } from './photo-pro/pan
 import type { DialogSpec } from './photo-pro/panels.tsx';
 import { PixelStore } from './photo-pro/pixelStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
+import PhotoCopilot from './photo-pro/PhotoCopilot.tsx';
+import type { CopilotHost } from './photo-pro/photoCopilot.ts';
 import {
   canMergeDown, createDoc, docPixelKeys, docReducer, getActiveLayer, makeAdjustmentLayer, makeRasterLayer,
   makeTextLayer, nextLayerName,
@@ -61,7 +64,7 @@ import { DEFAULT_BRUSH, dabSpacing, dabsBounds, interpolateDabs, rgbToHex, stepB
 import type { BrushSettings } from './photo-pro/brush.ts';
 import {
   antsPattern, blurCanvas, canvasPayload, checkerTile, cloneCanvas, combineMask, ctx2d, drawLinearGradient,
-  featherMask, flipCanvas, fullMask, invertMask, loadImage, makeCanvas, makeDab, maskFromAlpha, renderMaskOutline,
+  featherMask, flipCanvas, fullMask, invertMask, loadImage, makeCanvas, makeDab, maskFromAlpha, maskFromLuminance, renderMaskOutline,
   scaleCanvas, scanMaskBounds, traceShape,
 } from './photo-pro/canvasOps.ts';
 import type { MaskShape } from './photo-pro/canvasOps.ts';
@@ -104,7 +107,8 @@ const NEURAL_PRESETS: NeuralPreset[] = [
   { id: 'custom_prompt', label: 'Eigener KI-Look', description: 'Eigenen Grading-Prompt schreiben.', aiPrompt: '' },
 ];
 
-type InpaintModel = 'nano-banana-pro' | 'nano-banana-2-fal' | 'flux-2-pro' | 'z-turbo-inpaint';
+type InpaintModel = InpaintModelId;
+const INPAINT_MODEL_STORAGE_KEY = 'photo_inpaint_model_v2';
 type Resolution = '1K' | '2K' | '4K' | 'match_input_image' | '0.5 MP' | '1 MP' | '2 MP' | '4 MP';
 
 type Session = { id: string; history: History<PhotoDoc> };
@@ -228,10 +232,16 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const [fxVersion, setFxVersion] = useState(0);
   const [fxError, setFxError] = useState<string | null>(null);
   const [taskPrompt, setTaskPrompt] = useState('');
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  /** What generative fill shows the model: every visible layer, or the active layer and the ones below it. */
+  const [inpaintSampling, setInpaintSampling] = useState<'all' | 'below'>('all');
 
   // Generative / neural (unchanged behaviour of the previous editor)
   const [inpaintPrompt, setInpaintPrompt] = useState('');
-  const [inpaintModel, setInpaintModel] = useState<InpaintModel>('nano-banana-pro');
+  const [inpaintModel, setInpaintModel] = useState<InpaintModel>(() => {
+    try { const stored = window.localStorage.getItem(INPAINT_MODEL_STORAGE_KEY); if (isInpaintModelId(stored)) return stored; } catch { /* storage unavailable */ }
+    return DEFAULT_INPAINT_MODEL;
+  });
   const [resolution, setResolution] = useState<Resolution>('2K');
   const [expandPadding, setExpandPadding] = useState(128);
   const [expandPrompt, setExpandPrompt] = useState('Extend the scene naturally, matching lighting and style.');
@@ -240,8 +250,8 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const [neuralReference, setNeuralReference] = useState<{ file: File; url: string; base64: string; mimeType: string } | null>(null);
 
   useEffect(() => {
-    if (inpaintModel === 'flux-2-pro') setResolution('match_input_image');
-    else setResolution('2K');
+    setResolution((defaultInpaintResolution(inpaintModel) || '2K') as Resolution);
+    try { window.localStorage.setItem(INPAINT_MODEL_STORAGE_KEY, inpaintModel); } catch { /* storage unavailable */ }
   }, [inpaintModel]);
 
   useEffect(() => {
@@ -537,6 +547,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const cropRef = useRef(crop);
   cropRef.current = crop;
   const quickMaskRef = useRef(quickMask);
+  const tintCanvasRef = useRef<HTMLCanvasElement | null>(null);
   quickMaskRef.current = quickMask;
 
   const tintMode = quickMask || tool === 'spot-heal';
@@ -559,17 +570,20 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const toS = (p: Point) => docToScreen(v, p);
     const stroke = strokeRef.current;
-    const tint = quickMaskRef.current || toolRef.current === 'spot-heal';
+    const tint = quickMaskRef.current || toolRef.current === 'spot-heal' || toolRef.current === 'select-brush';
     const maskCanvas = stroke?.target === 'mask' ? stroke.working : store.get(d.selection?.pixelKey);
 
-    // Selection: red tint in mask mode, marching ants otherwise.
+    // Selection: purple quick-mask tint while painting a mask, marching ants otherwise.
     if (maskCanvas && tint) {
-      const tmp = makeCanvas(w, h);
+      let tmp = tintCanvasRef.current;
+      if (!tmp || tmp.width !== w || tmp.height !== h) { tmp = makeCanvas(w, h); tintCanvasRef.current = tmp; }
       const t = ctx2d(tmp);
+      t.globalCompositeOperation = 'source-over';
+      t.clearRect(0, 0, w, h);
       t.imageSmoothingEnabled = v.zoom < 1;
       t.drawImage(maskCanvas, v.panX, v.panY, d.width * v.zoom, d.height * v.zoom);
       t.globalCompositeOperation = 'source-in';
-      t.fillStyle = 'rgba(255, 40, 40, 0.5)';
+      t.fillStyle = 'rgba(150, 70, 255, 0.5)';
       t.fillRect(0, 0, w, h);
       ctx.drawImage(tmp, 0, 0, w, h);
     } else if (edgesRef.current && d.selection && edgesRef.current.key === d.selection.pixelKey) {
@@ -1156,32 +1170,76 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     const mask = store.get(d.selection?.pixelKey);
     if (!d.selection || !mask) { say('Zuerst eine Auswahl erstellen (oder im Maskierungsmodus malen).'); return false; }
     const model = opts.model ?? inpaintModel;
-    const res: Resolution = opts.model ? (opts.model === 'flux-2-pro' ? 'match_input_image' : '2K') : resolution;
+    const res: Resolution = opts.model ? ((defaultInpaintResolution(opts.model) || '2K') as Resolution) : resolution;
     setBusy(`${opts.label} …`);
     try {
       await ensureSmartFilters(d);
-      const flat = flattenDoc(d, exportEnv);
-      const fctx = ctx2d(flat);
-      fctx.globalCompositeOperation = 'destination-out';
-      fctx.drawImage(mask, 0, 0);
-      const maskedDataUrl = flat.toDataURL('image/png');
-      const prompt = promptOverride || inpaintPrompt || 'Reconstruct the masked area seamlessly.';
-      const item = model === 'nano-banana-pro'
-        ? await inpaintWithNanoBanana(prompt, maskedDataUrl, res as '1K' | '2K' | '4K')
-        : model === 'nano-banana-2-fal'
-          ? await (async () => {
-            const match = maskedDataUrl.match(/^data:(.*?);base64,(.*)$/);
-            const payload = match && match[1] && match[2]
-              ? { mimeType: match[1], base64: match[2] }
-              : { mimeType: 'image/png', base64: (maskedDataUrl.split(',')[1] || '') };
-            const images = await editImageWithFalNanoBanana2(prompt, payload, { resolution: res as '1K' | '2K' | '4K' });
-            if (!images.length) throw new Error('FAL Nano Banana 2 Edit returned no images.');
-            return images[0];
-          })()
+      // Context for the model: the composite of all visible layers (or the active one and below), not just the active layer.
+      const activeIndex = d.layers.findIndex((layer) => layer.id === d.activeLayerId);
+      const contextDoc = inpaintSampling === 'below' && activeIndex >= 0 ? { ...d, layers: d.layers.slice(0, activeIndex + 1) } : d;
+      const flat = flattenDoc(contextDoc, exportEnv);
+      const prompt = promptOverride || inpaintPrompt || '';
+      const info = inpaintModelInfo(model);
+      let resultUrl: string;
+      if (info.mask === 'legacy') {
+        // Earlier path: the selected area is punched out to transparency.
+        const fctx = ctx2d(flat);
+        fctx.globalCompositeOperation = 'destination-out';
+        fctx.drawImage(mask, 0, 0);
+        const maskedDataUrl = flat.toDataURL('image/png');
+        const legacyPrompt = prompt || 'Reconstruct the masked area seamlessly.';
+        const item = model === 'nano-banana-pro'
+          ? await inpaintWithNanoBanana(legacyPrompt, maskedDataUrl, res as '1K' | '2K' | '4K')
           : model === 'flux-2-pro'
-            ? await inpaintWithFlux2Pro(prompt, maskedDataUrl, res as 'match_input_image' | '0.5 MP' | '1 MP' | '2 MP' | '4 MP')
-            : await inpaintWithZTurboInpaint(prompt, maskedDataUrl);
-      const img = await loadImage(item.url);
+            ? await inpaintWithFlux2Pro(legacyPrompt, maskedDataUrl, res as 'match_input_image' | '0.5 MP' | '1 MP' | '2 MP' | '4 MP')
+            : await inpaintWithZTurboInpaint(legacyPrompt, maskedDataUrl);
+        resultUrl = item.url;
+      } else {
+        // Photo, mask and marked copy share one size (models take about 2K per side).
+        const scale = Math.min(1, 2048 / Math.max(flat.width, flat.height));
+        const w = Math.max(1, Math.round(flat.width * scale));
+        const h = Math.max(1, Math.round(flat.height * scale));
+        const photo = scale < 1 ? scaleCanvas(flat, w, h) : flat;
+        const tinted = (color: string) => {
+          const c = makeCanvas(w, h);
+          const x = ctx2d(c);
+          x.drawImage(mask, 0, 0, w, h);
+          x.globalCompositeOperation = 'source-in';
+          x.fillStyle = color;
+          x.fillRect(0, 0, w, h);
+          return c;
+        };
+        const onSolid = (background: string, color: string) => {
+          const c = makeCanvas(w, h);
+          const x = ctx2d(c);
+          x.fillStyle = background;
+          x.fillRect(0, 0, w, h);
+          x.drawImage(tinted(color), 0, 0);
+          return c;
+        };
+        const payload = (c: HTMLCanvasElement) => {
+          const p = canvasPayload(c);
+          if (!p) throw new Error('Bild konnte nicht kodiert werden.');
+          return p;
+        };
+        let marked: HTMLCanvasElement | undefined;
+        if (info.mask === 'marked') {
+          marked = cloneCanvas(photo);
+          const x = ctx2d(marked);
+          x.globalAlpha = 0.55;
+          x.drawImage(tinted('#ff00ff'), 0, 0);
+        }
+        resultUrl = await runMaskedInpaint({
+          model,
+          prompt,
+          image: payload(photo),
+          maskWhite: payload(onSolid('#000000', '#ffffff')),
+          maskBlack: info.mask === 'mask-black' ? payload(onSolid('#ffffff', '#000000')) : undefined,
+          marked: marked ? payload(marked) : undefined,
+          resolution: res,
+        });
+      }
+      const img = await loadImage(resultUrl);
       const { key, canvas } = store.create(d.width, d.height);
       const c = ctx2d(canvas);
       c.imageSmoothingQuality = 'high';
@@ -1190,7 +1248,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       c.globalCompositeOperation = 'destination-in';
       c.drawImage(featherMask(mask, 1.5), 0, 0);
       dispatch({ type: 'add', layer: makeRasterLayer(uid('L'), opts.layerName, key, d.width, d.height) }, opts.label);
-      say(`${opts.label} fertig – als neue Ebene eingefügt.`);
+      say(`${opts.label} fertig (${inpaintModelInfo(model).label}) – als neue Ebene eingefügt.`);
       return true;
     } catch (e) {
       say(`${opts.label} fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`);
@@ -1198,7 +1256,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     } finally {
       setBusy(null);
     }
-  }, [dispatch, ensureSmartFilters, exportEnv, inpaintModel, inpaintPrompt, resolution, say, store]);
+  }, [dispatch, ensureSmartFilters, exportEnv, inpaintModel, inpaintPrompt, inpaintSampling, resolution, say, store]);
 
   const handleHeal = useCallback(() => runInpaint('Reconstruct the masked area seamlessly.', { label: 'Bereichsreparatur', layerName: 'Reparatur' }), [runInpaint]);
 
@@ -1486,17 +1544,17 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     if (!d) return false;
     const t = toolRef.current;
     const b = brushRef.current;
-    const maskTarget = quickMaskRef.current || t === 'spot-heal';
+    const maskTarget = quickMaskRef.current || t === 'spot-heal' || t === 'select-brush';
     let st: PaintStroke;
     if (maskTarget) {
-      if (!['brush', 'eraser', 'spot-heal'].includes(t)) { say('Im Maskierungsmodus malen Pinsel und Radiergummi die Auswahl.'); return false; }
+      if (!['brush', 'eraser', 'spot-heal', 'select-brush'].includes(t)) { say('Im Maskierungsmodus malen Pinsel und Radiergummi die Auswahl.'); return false; }
       const prevKey = d.selection?.pixelKey;
       const base = store.get(prevKey);
       const { key, canvas } = base ? store.copy(prevKey!, 'sel') : store.create(d.width, d.height, 'sel');
       st = {
-        tool: t, target: 'mask', mode: t === 'eraser' ? 'erase' : 'add', layerId: null, key, base, working: canvas,
+        tool: t, target: 'mask', mode: t === 'eraser' || (t === 'select-brush' && e.altKey) ? 'erase' : 'add', layerId: null, key, base, working: canvas,
         buffer: makeCanvas(canvas.width, canvas.height), offset: { x: 0, y: 0 }, dab: makeDab(b.size, b.hardness, '#ffffff'),
-        size: b.size, flow: t === 'spot-heal' ? 1 : b.flow, opacity: t === 'spot-heal' ? 1 : b.opacity, clip: undefined, last: p, carry: 0, cloneOffset: null, bounds: d.selection?.bounds ?? null,
+        size: b.size, flow: t === 'spot-heal' || t === 'select-brush' ? 1 : b.flow, opacity: t === 'spot-heal' || t === 'select-brush' ? 1 : b.opacity, clip: undefined, last: p, carry: 0, cloneOffset: null, bounds: d.selection?.bounds ?? null,
       };
     } else {
       const layer = requireRaster(TOOL_INFO[t].label);
@@ -2165,9 +2223,87 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       await settle();
       return { selection: describeDoc(requireDoc()).selection };
     },
+    /** Selection from a description ("the sky", "all people") via SAM 3 on fal. */
+    [PHOTO_LIVE.selectionDescribe]: async (args) => {
+      const d = requireDoc();
+      const prompt = String(args.prompt ?? '').trim();
+      if (!prompt) throw new Error('prompt fehlt: was soll ausgewählt werden?');
+      const combine = (['new', 'add', 'subtract', 'intersect'].includes(args.combine) ? args.combine : 'new') as SelectionMode;
+      setBusy(`„${prompt}“ wird gesucht (SAM 3) …`);
+      let found = 0;
+      try {
+        const { payload } = await flattenedPayload(d, 1536);
+        if (!payload) throw new Error('Bild konnte nicht gelesen werden.');
+        const urls = await segmentImageByText(payload, prompt, { maxMasks: Number(args.maxMasks) || 6 });
+        found = urls.length;
+        const union = makeCanvas(d.width, d.height);
+        const u = ctx2d(union);
+        for (const url of urls) u.drawImage(maskFromLuminance(await loadImage(url), d.width, d.height), 0, 0);
+        const feather = Math.max(0, Number(args.feather ?? 1.5));
+        const found_ = feather > 0 ? featherMask(union, feather) : union;
+        const prev = store.get(docRef.current?.selection?.pixelKey);
+        let mask = found_;
+        if (prev && combine !== 'new') {
+          mask = cloneCanvas(prev);
+          const c = ctx2d(mask);
+          c.globalCompositeOperation = combine === 'subtract' ? 'destination-out' : combine === 'intersect' ? 'destination-in' : 'source-over';
+          c.drawImage(found_, 0, 0);
+        }
+        const bounds = scanMaskBounds(mask);
+        if (!bounds) throw new Error(`Nichts gefunden für „${prompt}“.`);
+        commitSelection(mask, bounds, `Auswahl: ${prompt}`);
+        setTool('select-brush');
+        say(`„${prompt}“ ausgewählt (${found} ${found === 1 ? 'Objekt' : 'Objekte'}).`);
+      } finally {
+        setBusy(null);
+      }
+      await settle();
+      return { selection: describeDoc(requireDoc()).selection, objects: found };
+    },
+    /** Paints the selection with the selection brush, stroke by stroke, visibly. */
+    [PHOTO_LIVE.selectionPaint]: async (args) => {
+      const d = requireDoc();
+      const strokes = Array.isArray(args.strokes) ? args.strokes as Array<Record<string, any>> : [];
+      if (!strokes.length) throw new Error('strokes fehlt: [{ points: [[x, y], …], size?, mode? }].');
+      const pixels = args.units === 'pixels';
+      const long = Math.max(d.width, d.height);
+      setTool('select-brush');
+      toolRef.current = 'select-brush';
+      const userBrush = brushRef.current;
+      const frame = () => new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+      try {
+        for (const stroke of strokes) {
+          const pts = (Array.isArray(stroke.points) ? stroke.points : [])
+            .map((pt: unknown) => (Array.isArray(pt) ? { x: Number(pt[0]), y: Number(pt[1]) } : null))
+            .filter((pt: Point | null): pt is Point => Boolean(pt) && Number.isFinite(pt!.x) && Number.isFinite(pt!.y))
+            .map((pt: Point) => (pixels ? pt : { x: pt.x * d.width, y: pt.y * d.height }));
+          if (!pts.length) continue;
+          const rawSize = Number(stroke.size ?? args.size);
+          const size = Number.isFinite(rawSize) && rawSize > 0 ? (pixels || rawSize > 1 ? rawSize : rawSize * long) : Math.max(8, Math.round(long * 0.05));
+          brushRef.current = { ...userBrush, size, hardness: 0.55 };
+          const subtract = (stroke.mode ?? args.mode) === 'subtract';
+          if (!beginPaint(pts[0], { altKey: subtract, shiftKey: false } as React.PointerEvent)) throw new Error('Auswahlpinsel konnte nicht starten.');
+          // Walk the stroke in small steps so the painting is visible.
+          for (let i = 1; i < pts.length; i += 1) {
+            const a = pts[i - 1];
+            const b = pts[i];
+            const steps = Math.max(1, Math.min(24, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(4, size * 0.6))));
+            for (let k = 1; k <= steps; k += 1) {
+              paintTo({ x: a.x + ((b.x - a.x) * k) / steps, y: a.y + ((b.y - a.y) * k) / steps });
+              await frame();
+            }
+          }
+          endPaint();
+          await settle();
+        }
+      } finally {
+        brushRef.current = userBrush;
+      }
+      return { selection: describeDoc(requireDoc()).selection };
+    },
     [PHOTO_LIVE.generativeFill]: async (args) => {
       requireDoc();
-      const model = ['nano-banana-pro', 'nano-banana-2-fal', 'flux-2-pro', 'z-turbo-inpaint'].includes(args.model) ? args.model as InpaintModel : undefined;
+      const model = isInpaintModelId(args.model) ? args.model : undefined;
       let ok: boolean;
       if (Number(args.expandPadding) > 0) {
         const next = expandCanvas(Number(args.expandPadding));
@@ -2237,6 +2373,23 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       return { mediaId: item!.id, name: item!.name };
     },
   };
+
+  // Copilot: the in-app agent drives the same live commands as Claude over MCP.
+  const copilotHost = useMemo<CopilotHost>(() => ({
+    preview: async () => {
+      const d = docRef.current;
+      if (!d) return null;
+      const { canvas } = await flattenedPayload(d, 1024);
+      const jpeg = canvasPayload(canvas, 'image/jpeg');
+      return jpeg ? { base64: jpeg.base64, mimeType: jpeg.mimeType } : null;
+    },
+    state: () => (liveRef.current[PHOTO_LIVE.state]({}) as Record<string, unknown>) || {},
+    invoke: async (name, args) => {
+      const handler = liveRef.current[name];
+      if (!handler) throw new Error(`Unbekannter Befehl ${name}.`);
+      return handler(args);
+    },
+  }), [flattenedPayload]);
 
   useEffect(() => registerLiveCommands(Object.fromEntries(
     Object.values(PHOTO_LIVE).map((name) => [name, (args: Record<string, unknown>) => liveRef.current[name](args)]),
@@ -2568,6 +2721,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
               </div>
             )}
             {busy && <div className="psx-busy" data-automation-id="photo.busy"><span className="psx-spinner" /> {busy}</div>}
+            {copilotOpen && <PhotoCopilot host={copilotHost} hasDoc={hasDoc} onClose={() => setCopilotOpen(false)} />}
             {showTaskbar && (
               <div className="psx-taskbar" onPointerDown={(e) => e.stopPropagation()} data-automation-id="photo.taskbar">
                 {hasSel ? (
@@ -2584,14 +2738,19 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
                           onKeyDown={(e) => { if (e.key === 'Enter') void runInpaint(taskPrompt || undefined); }}
                           data-automation-id="photo.taskbar.prompt"
                         />
+                        <select className="psx-select" value={inpaintModel} onChange={(e) => setInpaintModel(e.target.value as InpaintModel)} title={inpaintModelInfo(inpaintModel).goodFor} data-automation-id="photo.taskbar.model">
+                          {INPAINT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                        </select>
                         <button type="button" className="psx-btn psx-btn--primary" onClick={() => void runInpaint(taskPrompt || undefined)} data-automation-id="photo.taskbar.generate"><Sparkles size={12} /> Generieren</button>
                       </>
                     )}
+                    <button type="button" className="psx-btn" onClick={() => setCopilotOpen(true)} title="Copilot" data-automation-id="photo.taskbar.copilot-sel"><Mic size={12} /></button>
                     <button type="button" className="psx-btn" onClick={inverseSelection} data-automation-id="photo.taskbar.inverse">Umkehren</button>
                     <button type="button" className="psx-btn" onClick={deselect} data-automation-id="photo.taskbar.deselect">Auswahl aufheben</button>
                   </>
                 ) : (
                   <>
+                    <button type="button" className="psx-btn psx-btn--primary" onClick={() => setCopilotOpen(true)} data-automation-id="photo.taskbar.copilot"><Mic size={12} /> Copilot</button>
                     <button type="button" className="psx-btn" onClick={() => void selectSubject()} data-automation-id="photo.taskbar.subject"><WandSparkles size={12} /> Motiv auswählen</button>
                     <button type="button" className="psx-btn" onClick={() => setDock((c) => ({ ...c, showProps: true, propsTab: 'adjustments' }))} data-automation-id="photo.taskbar.adjust"><SlidersHorizontal size={12} /> Korrektur</button>
                     <button type="button" className="psx-btn" onClick={() => openFxPanel()} disabled={activeLayer?.kind !== 'raster'} data-automation-id="photo.taskbar.fx"><Sparkles size={12} /> Lens FX</button>
@@ -2659,19 +2818,22 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
                   <div className="psx-row" style={{ marginTop: 6 }}>
                     <label>Modell</label>
                     <select className="psx-select" style={{ flex: 1 }} value={inpaintModel} onChange={(e) => setInpaintModel(e.target.value as InpaintModel)} data-automation-id="photo.gen.model">
-                      <option value="nano-banana-pro">Nano Banana Pro</option>
-                      <option value="nano-banana-2-fal">Nano Banana 2 Edit (FAL)</option>
-                      <option value="flux-2-pro">Flux 2 Pro</option>
-                      <option value="z-turbo-inpaint">Z-Turbo Inpaint</option>
+                      {INPAINT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                    </select>
+                  </div>
+                  <p className="psx-hint" style={{ marginTop: 2 }}>{inpaintModelInfo(inpaintModel).goodFor}{inpaintModelInfo(inpaintModel).mask === 'mask-white' || inpaintModelInfo(inpaintModel).mask === 'mask-black' ? ' · echte Maske' : inpaintModelInfo(inpaintModel).mask === 'marked' ? ' · markierter Bereich' : ''}</p>
+                  <div className="psx-row">
+                    <label>Kontext</label>
+                    <select className="psx-select" style={{ flex: 1 }} value={inpaintSampling} onChange={(e) => setInpaintSampling(e.target.value as 'all' | 'below')} title="Was das Modell vom Bild sieht" data-automation-id="photo.gen.sampling">
+                      <option value="all">Alle sichtbaren Ebenen</option>
+                      <option value="below">Aktuelle Ebene und darunter</option>
                     </select>
                   </div>
                   <div className="psx-row">
                     <label>Auflösung</label>
-                    {inpaintModel === 'z-turbo-inpaint' ? <span>Automatisch</span> : (
+                    {!inpaintModelInfo(inpaintModel).resolutions ? <span>Automatisch</span> : (
                       <select className="psx-select" style={{ flex: 1 }} value={resolution} onChange={(e) => setResolution(e.target.value as Resolution)} data-automation-id="photo.gen.resolution">
-                        {inpaintModel === 'nano-banana-pro' || inpaintModel === 'nano-banana-2-fal'
-                          ? ['1K', '2K', '4K'].map((r) => <option key={r} value={r}>{r}</option>)
-                          : [['match_input_image', 'Wie Eingabe'], ['0.5 MP', '0,5 MP'], ['1 MP', '1 MP'], ['2 MP', '2 MP'], ['4 MP', '4 MP']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        {inpaintModelInfo(inpaintModel).resolutions!.map((r) => <option key={r} value={r}>{r === 'match_input_image' ? 'Wie Eingabe' : r}</option>)}
                       </select>
                     )}
                   </div>
@@ -2679,7 +2841,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
                     <button type="button" className="psx-btn psx-btn--primary psx-btn--block" disabled={Boolean(busy) || !hasSel} onClick={() => void runInpaint(undefined)} data-automation-id="photo.gen.inpaint">Generative Füllung</button>
                     <button type="button" className="psx-btn psx-btn--block" disabled={Boolean(busy) || !hasSel} onClick={() => void handleHeal()} data-automation-id="photo.gen.heal">Auswahl reparieren</button>
                   </div>
-                  <p className="psx-hint" style={{ marginTop: 6 }}>Auswahl mit Auswahlwerkzeugen, „Motiv auswählen“ oder im Maskierungsmodus (Q) malen. Das Ergebnis landet als neue Ebene, auf die Auswahl beschnitten.</p>
+                  <p className="psx-hint" style={{ marginTop: 6 }}>Auswahl mit dem Auswahlpinsel (W), den Auswahlwerkzeugen, „Motiv auswählen“ oder im Maskierungsmodus (Q) malen. Das Ergebnis landet als neue Ebene, auf die Auswahl beschnitten.</p>
                   <div className="psx-section-title" id="photo-expand" style={{ marginTop: 14 }}>Generatives Erweitern</div>
                   <div className="psx-row">
                     <label>Rand (px)</label>

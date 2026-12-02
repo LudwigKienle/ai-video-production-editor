@@ -8,6 +8,7 @@
  * Stack `index` 0 = bottom layer.
  */
 import { createFxInstance, getFxDefinition } from '../../fx/registry.ts';
+import { INPAINT_MODEL_IDS } from '../../workspaces/photo-pro/inpaintModels.ts';
 import { loadOfxDefinitions } from '../../fx/ofx.ts';
 import type { FxParamValues } from '../../fx/types.ts';
 import { ADJUSTMENT_TYPES, BLEND_MODE_IDS, PHOTO_LIVE, adjustmentFromArgs, parseBlendMode, parseOpacity } from '../../workspaces/photo-pro/mcpModel.ts';
@@ -250,6 +251,49 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
       },
     },
     {
+      name: 'photo_selection_describe',
+      description: 'Select by description with SAM 3 (fal, spends credits): "the sky", "the man on the left", "all windows". Every matching object joins the selection; combine adds to, subtracts from or intersects the current one. The selection shows as the purple quick mask.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'What to select, in a few words (English works best).' },
+          combine: { type: 'string', enum: ['new', 'add', 'subtract', 'intersect'] },
+          feather: { type: 'number', minimum: 0, description: 'Soft edge in px (default 1.5).' },
+          maxMasks: { type: 'integer', minimum: 1, maximum: 10 },
+        },
+        required: ['prompt'],
+      },
+      handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionDescribe, args, 120000),
+    },
+    {
+      name: 'photo_selection_paint',
+      description: 'Paint the selection with the selection brush, visibly, stroke by stroke (purple quick mask). Points are normalized 0..1 of the image by default (units "pixels" for document pixels). size is the brush diameter (0..1 of the long side, or px). mode "subtract" paints selection away. Follow with photo_generative_fill to change only that area.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          strokes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[[x, y], …] along the stroke.' },
+                size: { type: 'number' },
+                mode: { type: 'string', enum: ['add', 'subtract'] },
+              },
+              required: ['points'],
+            },
+          },
+          units: { type: 'string', enum: ['normalized', 'pixels'] },
+          size: { type: 'number', description: 'Default brush size for strokes without one.' },
+          mode: { type: 'string', enum: ['add', 'subtract'] },
+        },
+        required: ['strokes'],
+      },
+      handler: (args, ctx) => live(ctx, PHOTO_LIVE.selectionPaint, args, 120000),
+    },
+    {
       name: 'photo_generative_fill',
       description: 'Generative fill of the current selection (or heal: true to reconstruct it) with Nano Banana Pro / Nano Banana 2 (FAL) / Flux 2 Pro / Z-Turbo; the result is added as a new layer clipped to the selection. expandPadding > 0 first grows the canvas and fills the new border. Spends provider credits.',
       writes: true,
@@ -258,7 +302,7 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
         properties: {
           prompt: { type: 'string' },
           heal: { type: 'boolean' },
-          model: { type: 'string', enum: ['nano-banana-pro', 'nano-banana-2-fal', 'flux-2-pro', 'z-turbo-inpaint'] },
+          model: { type: 'string', enum: INPAINT_MODEL_IDS, description: 'Inpaint model. Real-mask models (gpt-image-26-*, flux-pro-fill-fal, qwen-inpaint-fal, ideogram-v3-fal, bria-eraser-fal) change only the selection; marked models (nano-banana-2-fal, nano-banana-21-fal, seedream-v55-fal) see the area tinted. The result is always clipped to the selection.' },
           expandPadding: { type: 'integer', minimum: 0 },
         },
       },

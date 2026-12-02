@@ -1,0 +1,128 @@
+import { recordUsage } from '../utils/usageTracker';
+import { collectFalImageUrls, editImageWithFalGptImage25, editImageWithFalNanoBanana2, editImageWithFalSeedreamV5Pro, runFalQueue, toDataUri } from './falAiService';
+import { buildInpaintPrompt, inpaintModelInfo, type InpaintModelId } from '../workspaces/photo-pro/inpaintModels';
+
+/**
+ * Masked inpainting for the photo editor (models in workspaces/photo-pro/inpaintModels).
+ * The caller passes the untouched photo, a white-on-black mask of the same size and,
+ * for models without a mask input, a copy with the area tinted magenta. The returned
+ * image URL is clipped back to the mask by the editor.
+ */
+
+type ImagePayload = { base64: string; mimeType: string };
+
+export type MaskedInpaintRequest = {
+  model: InpaintModelId;
+  prompt: string;
+  /** The photo, unchanged. */
+  image: ImagePayload;
+  /** Same size as image; white = change, black = keep. */
+  maskWhite: ImagePayload;
+  /** Same size as image; black = change, white = keep (Ideogram). */
+  maskBlack?: ImagePayload;
+  /** The photo with the area tinted magenta (models without a mask input). */
+  marked?: ImagePayload;
+  resolution?: string;
+};
+
+const firstUrl = (output: unknown, label: string) => {
+  const url = collectFalImageUrls(output)[0];
+  if (!url) throw new Error(`${label} returned no image.`);
+  return url;
+};
+
+const usage = (model: string, note: string) => recordUsage({ provider: 'fal', model, kind: 'edit', units: 1, unitLabel: 'request', note });
+
+/** Runs one masked edit and returns the result image URL. Legacy models are handled by the editor itself. */
+export const runMaskedInpaint = async (req: MaskedInpaintRequest): Promise<string> => {
+  const info = inpaintModelInfo(req.model);
+  const prompt = buildInpaintPrompt(req.model, req.prompt);
+  switch (req.model) {
+    case 'gpt-image-26-flare-fal':
+    case 'gpt-image-26-sunburst-fal':
+    case 'gpt-image-25-flare-fal': {
+      const [item] = await editImageWithFalGptImage25(prompt, req.image, {
+        variant: req.model.includes('sunburst') ? 'sunburst' : 'flare',
+        version: req.model.startsWith('gpt-image-26') ? '2.6' : '2.5',
+        quality: 'high',
+        mask: req.maskWhite,
+        numOutputs: 1,
+      });
+      if (!item) throw new Error(`${info.label} returned no image.`);
+      return item.url;
+    }
+    case 'nano-banana-2-fal':
+    case 'nano-banana-21-fal': {
+      const refs = req.marked ? [req.image, req.marked] : [req.image];
+      const images = await editImageWithFalNanoBanana2(prompt, refs, {
+        resolution: (req.resolution as '1K' | '2K' | '4K') || '2K',
+        numOutputs: 1,
+        ...(req.model === 'nano-banana-21-fal' ? { version: '2.1' as const } : {}),
+      });
+      if (!images.length) throw new Error(`${info.label} returned no image.`);
+      return images[0].url;
+    }
+    case 'seedream-v55-fal': {
+      const refs = req.marked ? [req.image, req.marked] : [req.image];
+      const [item] = await editImageWithFalSeedreamV5Pro(prompt, refs, { version: '5.5', numOutputs: 1, outputFormat: 'png' });
+      if (!item) throw new Error(`${info.label} returned no image.`);
+      return item.url;
+    }
+    case 'flux-pro-fill-fal': {
+      const model = 'fal-ai/flux-pro/v1/fill';
+      const output = await runFalQueue(model, { prompt, image_url: toDataUri(req.image), mask_url: toDataUri(req.maskWhite), num_images: 1, output_format: 'png', safety_tolerance: '2' });
+      usage(model, 'FLUX Pro Fill inpaint');
+      return firstUrl(output, info.label);
+    }
+    case 'flux-kontext-inpaint-fal': {
+      const model = 'fal-ai/flux-kontext-lora/inpaint';
+      // Kontext inpaint wants a reference look; the photo itself keeps the style consistent.
+      const output = await runFalQueue(model, { prompt, image_url: toDataUri(req.image), reference_image_url: toDataUri(req.image), mask_url: toDataUri(req.maskWhite), num_images: 1, output_format: 'png' });
+      usage(model, 'FLUX Kontext inpaint');
+      return firstUrl(output, info.label);
+    }
+    case 'qwen-inpaint-fal': {
+      const model = 'fal-ai/qwen-image-edit/inpaint';
+      const output = await runFalQueue(model, { prompt, image_url: toDataUri(req.image), mask_url: toDataUri(req.maskWhite), num_images: 1, output_format: 'png' });
+      usage(model, 'Qwen Image Edit inpaint');
+      return firstUrl(output, info.label);
+    }
+    case 'ideogram-v3-fal': {
+      if (!req.maskBlack) throw new Error('Ideogram needs a black-on-white mask.');
+      const model = 'fal-ai/ideogram/v3/edit';
+      const output = await runFalQueue(model, { prompt, image_url: toDataUri(req.image), mask_url: toDataUri(req.maskBlack), num_images: 1, rendering_speed: 'BALANCED' });
+      usage(model, 'Ideogram 3 edit');
+      return firstUrl(output, info.label);
+    }
+    case 'bria-eraser-fal': {
+      const model = 'fal-ai/bria/eraser';
+      const output = await runFalQueue(model, { image_url: toDataUri(req.image), mask_url: toDataUri(req.maskWhite), mask_type: 'manual' });
+      usage(model, 'Bria eraser');
+      return firstUrl(output, info.label);
+    }
+    default:
+      throw new Error(`${info.label} runs through the editor's legacy inpaint path.`);
+  }
+};
+
+/**
+ * Text-prompted segmentation (Meta SAM 3 on fal): returns one mask image URL per
+ * object found (white = object, black = background).
+ */
+export const segmentImageByText = async (image: ImagePayload, prompt: string, opts?: { maxMasks?: number }): Promise<string[]> => {
+  const model = 'fal-ai/sam-3/image';
+  const output = await runFalQueue(model, {
+    image_url: toDataUri(image),
+    prompt,
+    apply_mask: false,
+    return_multiple_masks: true,
+    max_masks: Math.max(1, Math.min(10, opts?.maxMasks ?? 6)),
+    output_format: 'png',
+  });
+  recordUsage({ provider: 'fal', model, kind: 'image', units: 1, unitLabel: 'request', note: `SAM 3 segmentation: ${prompt}` });
+  const masks = Array.isArray((output as any)?.masks) ? ((output as any).masks as Array<{ url?: string }>).map((m) => m?.url).filter((u): u is string => Boolean(u)) : [];
+  if (masks.length) return masks;
+  const single = (output as any)?.image?.url;
+  if (single) return [single];
+  throw new Error(`SAM 3 found nothing for "${prompt}".`);
+};

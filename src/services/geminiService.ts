@@ -1551,6 +1551,29 @@ export const transcribeAudioWithWordTimings = async (
     };
 };
 
+/**
+ * One step of a tool-using agent: returns the model turn as-is (keep it in the history,
+ * Gemini 3 needs its thought signatures back), its function calls and any text.
+ */
+export const runGeminiAgentStep = async (
+    contents: any[],
+    tools: FunctionDeclaration[],
+    systemInstruction: string,
+    opts?: { model?: 'flash' | 'pro' },
+): Promise<{ content: any; functionCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }>; text: string }> => {
+    const ai = getAiClient();
+    const response: GenerateContentResponse = await withRetry(() => ai.models.generateContent({
+        model: opts?.model === 'pro' ? GEMINI_TEXT_MODEL_PRO : GEMINI_TEXT_MODEL_FLASH,
+        contents,
+        config: { systemInstruction, tools: [{ functionDeclarations: tools }] },
+    }));
+    const content = response.candidates?.[0]?.content || { role: 'model', parts: [] };
+    const functionCalls = (response.functionCalls || []) as Array<{ id?: string; name?: string; args?: Record<string, unknown> }>;
+    let text = '';
+    try { text = response.text || ''; } catch { text = ''; }
+    return { content, functionCalls, text };
+};
+
 export const runChat = async (
     history: ChatMessage[],
     mode: 'chat' | 'search' | 'maps' | 'thinking',

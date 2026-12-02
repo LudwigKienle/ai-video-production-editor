@@ -5,6 +5,7 @@
  * handler. Complements the photo_* tools (layers, selection, crop …).
  */
 import { useRef } from 'react';
+import { INPAINT_MODELS, INPAINT_MODEL_IDS } from './inpaintModels.ts';
 import { useLivePage } from '../../mcp/livePage';
 import { parseDataUrl, urlToPayload } from '../../mcp/mediaInput';
 
@@ -12,15 +13,10 @@ type NeuralPresetLike = { id: string; label: string; description: string; requir
 type NeuralReference = { file: File; url: string; base64: string; mimeType: string } | null;
 type DocLike = { width: number; height: number; layers: unknown[]; selection?: unknown; name: string } | null;
 
-export const PHOTO_INPAINT_MODELS = ['nano-banana-pro', 'nano-banana-2-fal', 'flux-2-pro', 'z-turbo-inpaint'] as const;
+export const PHOTO_INPAINT_MODELS = INPAINT_MODEL_IDS;
 export const PHOTO_RESOLUTIONS = ['1K', '2K', '4K', 'match_input_image', '0.5 MP', '1 MP', '2 MP', '4 MP'] as const;
 /** Valid resolutions per inpaint model (Z-Turbo picks its own size). */
-export const PHOTO_RESOLUTIONS_BY_MODEL: Record<(typeof PHOTO_INPAINT_MODELS)[number], readonly string[]> = {
-  'nano-banana-pro': ['1K', '2K', '4K'],
-  'nano-banana-2-fal': ['1K', '2K', '4K'],
-  'flux-2-pro': ['match_input_image', '0.5 MP', '1 MP', '2 MP', '4 MP'],
-  'z-turbo-inpaint': [],
-};
+export const PHOTO_RESOLUTIONS_BY_MODEL: Record<string, readonly string[]> = Object.fromEntries(INPAINT_MODELS.map((m) => [m.id, m.resolutions || []]));
 
 export type PhotoAiLiveProps = {
   inpaintPrompt: string; setInpaintPrompt: (v: string) => void;

@@ -124,6 +124,13 @@ const OptionsBar: React.FC<Props> = (p) => {
         </>
       )}
       {(t === 'dodge' || t === 'burn') && <BrushOptions brush={p.brush} onBrush={p.onBrush} opacityLabel="Belichtung:" hideFlow />}
+      {t === 'select-brush' && (
+        <>
+          <Num id="size" label="Größe:" value={Math.round(p.brush.size)} min={1} max={2500} unit="px" onChange={(size) => p.onBrush({ size })} title="Pinselgröße ( [ / ] )" />
+          <Num id="hardness" label="Härte:" value={Math.round(p.brush.hardness * 100)} min={0} max={100} unit="%" onChange={(v) => p.onBrush({ hardness: v / 100 })} />
+          <span className="psx-hint">Lila über die Stelle malen, Alt malt weg. Dann unten Prompt + Modell wählen und Generieren.</span>
+        </>
+      )}
       {t === 'spot-heal' && (
         <>
           <Num id="size" label="Größe:" value={Math.round(p.brush.size)} min={1} max={2500} unit="px" onChange={(size) => p.onBrush({ size })} />

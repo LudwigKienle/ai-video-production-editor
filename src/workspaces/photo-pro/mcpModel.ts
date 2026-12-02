@@ -23,6 +23,8 @@ export const PHOTO_LIVE = {
   smartFilterRemove: 'photo.smartFilter.remove',
   smartFilterApply: 'photo.smartFilter.apply',
   selectionSet: 'photo.selection.set',
+  selectionDescribe: 'photo.selection.describe',
+  selectionPaint: 'photo.selection.paint',
   generativeFill: 'photo.generative.fill',
   crop: 'photo.crop',
   mergeDown: 'photo.merge.down',

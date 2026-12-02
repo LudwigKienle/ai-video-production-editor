@@ -80,6 +80,21 @@ export function featherMask(mask: HTMLCanvasElement, radius: number) {
 }
 
 /** Mask from an image's alpha channel (subject selection results). */
+/** Selection mask from a black/white mask image: brightness becomes selection strength. */
+export function maskFromLuminance(image: CanvasImageSource, width: number, height: number) {
+  const out = makeCanvas(width, height);
+  const ctx = ctx2d(out);
+  ctx.drawImage(image, 0, 0, width, height);
+  const data = ctx.getImageData(0, 0, width, height);
+  const px = data.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const luma = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) * (px[i + 3] / 255);
+    px[i] = 255; px[i + 1] = 255; px[i + 2] = 255; px[i + 3] = luma;
+  }
+  ctx.putImageData(data, 0, 0);
+  return out;
+}
+
 export function maskFromAlpha(image: CanvasImageSource, width: number, height: number) {
   const out = makeCanvas(width, height);
   const ctx = ctx2d(out);

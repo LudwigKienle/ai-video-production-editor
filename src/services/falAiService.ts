@@ -83,7 +83,7 @@ const proxyFalUrl = (url: string) => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const toDataUri = (image: { base64: string; mimeType: string }) => {
+export const toDataUri = (image: { base64: string; mimeType: string }) => {
     return image.base64.startsWith('data:')
         ? image.base64
         : `data:${image.mimeType};base64,${image.base64}`;
@@ -153,7 +153,7 @@ const clampDurationRange = (value: number | undefined, fallback: number, min: nu
     return Math.min(max, Math.max(min, rounded));
 };
 
-const collectFalImageUrls = (payload: any): string[] => {
+export const collectFalImageUrls = (payload: any): string[] => {
     if (!payload) return [];
     if (typeof payload === 'string') return [payload];
     if (Array.isArray(payload)) return payload.flatMap(collectFalImageUrls);
@@ -444,7 +444,7 @@ const runFalQueueInner = async (
     return resultResponse.json();
 };
 
-const runFalQueue = async (
+export const runFalQueue = async (
     model: string,
     input: Record<string, any>,
     opts?: { pollIntervalMs?: number; maxChecks?: number }

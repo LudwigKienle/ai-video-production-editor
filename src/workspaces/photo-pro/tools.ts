@@ -8,6 +8,7 @@ export type ToolId =
   | 'marquee-rect' | 'marquee-ellipse'
   | 'lasso' | 'lasso-poly'
   | 'object-select'
+  | 'select-brush'
   | 'crop'
   | 'eyedropper'
   | 'spot-heal'
@@ -29,6 +30,7 @@ export const TOOL_INFO: Record<ToolId, ToolInfo> = {
   lasso: { id: 'lasso', label: 'Lasso-Werkzeug', hint: 'Freihand um einen Bereich ziehen.', cursor: 'crosshair' },
   'lasso-poly': { id: 'lasso-poly', label: 'Polygon-Lasso-Werkzeug', hint: 'Punkte setzen, Doppelklick oder Eingabe schließt die Auswahl.', cursor: 'crosshair' },
   'object-select': { id: 'object-select', label: 'Objektauswahl-Werkzeug (KI)', hint: 'Motiv auswählen per KI-Freistellung (Replicate).', cursor: 'crosshair' },
+  'select-brush': { id: 'select-brush', label: 'Auswahlpinsel', hint: 'Malt die Auswahl lila über das Bild; Alt malt weg. Dann Prompt eingeben und Generieren – nur die bemalte Stelle ändert sich.', cursor: 'none' },
   crop: { id: 'crop', label: 'Freistellungswerkzeug', hint: 'Griffe ziehen, Eingabe bestätigt, Esc bricht ab.', cursor: 'crosshair' },
   eyedropper: { id: 'eyedropper', label: 'Pipette-Werkzeug', hint: 'Klick nimmt die Vordergrundfarbe auf, Alt+Klick die Hintergrundfarbe.', cursor: 'crosshair' },
   'spot-heal': { id: 'spot-heal', label: 'Bereichsreparatur-Pinsel (KI)', hint: 'Über Störendes malen, dann „Reparieren“ – die KI rekonstruiert den Bereich.', cursor: 'none' },
@@ -50,7 +52,7 @@ export const TOOL_GROUPS: Array<ToolGroup & { gap?: boolean }> = [
   { id: 'move', key: 'V', tools: ['move'] },
   { id: 'marquee', key: 'M', tools: ['marquee-rect', 'marquee-ellipse'] },
   { id: 'lasso', key: 'L', tools: ['lasso', 'lasso-poly'] },
-  { id: 'select', key: 'W', tools: ['object-select'] },
+  { id: 'select', key: 'W', tools: ['select-brush', 'object-select'] },
   { id: 'crop', key: 'C', tools: ['crop'] },
   { id: 'eyedropper', key: 'I', tools: ['eyedropper'], gap: true },
   { id: 'heal', key: 'J', tools: ['spot-heal'] },
@@ -88,7 +90,7 @@ export function toolForShortcut(
   return remembered && group.tools.includes(remembered) ? remembered : group.tools[0];
 }
 
-export const PAINT_TOOLS: ToolId[] = ['brush', 'eraser', 'clone-stamp', 'dodge', 'burn', 'spot-heal'];
+export const PAINT_TOOLS: ToolId[] = ['brush', 'eraser', 'clone-stamp', 'dodge', 'burn', 'spot-heal', 'select-brush'];
 export const SELECTION_TOOLS: ToolId[] = ['marquee-rect', 'marquee-ellipse', 'lasso', 'lasso-poly', 'object-select'];
 export const isPaintTool = (tool: ToolId) => PAINT_TOOLS.includes(tool);
 export const isSelectionTool = (tool: ToolId) => SELECTION_TOOLS.includes(tool);

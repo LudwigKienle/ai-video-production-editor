@@ -4,11 +4,12 @@
  * without AI, expand + fill, neural looks, image size and PNG export. Runs
  * through usePhotoAiLiveCommands in PhotoWorkspace.
  */
+import { INPAINT_MODEL_IDS } from '../../workspaces/photo-pro/inpaintModels.ts';
 import { createLivePageModule } from '../livePageTools.ts';
 import { CONFIRM_PROP, requireConfirm } from '../paidGuard.ts';
 import { registerStudioToolModule, type StudioToolModule } from '../toolModules.ts';
 
-const INPAINT_MODELS = ['nano-banana-pro', 'nano-banana-2-fal', 'flux-2-pro', 'z-turbo-inpaint'];
+const INPAINT_MODELS = INPAINT_MODEL_IDS;
 const RESOLUTIONS = ['1K', '2K', '4K', 'match_input_image', '0.5 MP', '1 MP', '2 MP', '4 MP'];
 const NEURAL_PRESETS = ['harmonize', 'portrait_balance', 'cinematic_pop', 'dehaze', 'soft_skin', 'custom_prompt'];
 const FREE_PRESETS = new Set(['dehaze', 'soft_skin']);
@@ -24,7 +25,7 @@ const base = createLivePageModule({
   actions: [
     {
       name: 'inpaint',
-      description: 'Generative fill of the current selection with an explicit model and resolution (nano-banana-pro/nano-banana-2-fal: 1K|2K|4K, flux-2-pro: match_input_image|0.5-4 MP, z-turbo-inpaint: automatic). heal:true reconstructs the area instead ("Bereich reparieren"). Adds a layer. photo_generative_fill does the same at fixed 2K.',
+      description: 'Generative fill of the current selection with an explicit model and resolution (nano-banana-*: 1K|2K|4K, flux-2-pro: match_input_image|0.5-4 MP, the others: automatic; gpt-image-26-flare-fal is the default). heal:true reconstructs the area instead ("Bereich reparieren"). Adds a layer. photo_generative_fill does the same at fixed 2K.',
       cost: 'paid',
       parameters: {
         prompt: { type: 'string' },
