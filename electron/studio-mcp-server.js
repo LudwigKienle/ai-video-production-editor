@@ -46,8 +46,13 @@ const labelForClient = (name) => {
   return match ? match[1] : name;
 };
 
-ipcMain.handle('studioTools:register', (_event, list) => {
+// The window whose renderer registered the tools. Tool calls and screenshots go there, not to
+// whatever window happens to be in front (the app also opens browser windows, e.g. Midjourney).
+let toolsWebContents = null;
+
+ipcMain.handle('studioTools:register', (event, list) => {
   tools = Array.isArray(list) ? list : [];
+  toolsWebContents = event.sender;
   for (const resolve of toolWaiters) resolve();
   toolWaiters.clear();
   return { ok: true, count: tools.length };
@@ -106,7 +111,7 @@ const recordActivity = (entry) => {
 };
 
 const callTool = (name, args, source = 'agent', client = null) => new Promise((resolve, reject) => {
-  const target = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.isVisible()) || BrowserWindow.getAllWindows()[0];
+  const target = editorWindow();
   if (!target) return reject(new Error('No editor window to run the tool in.'));
   let resolvedArgs;
   try {
@@ -200,6 +205,10 @@ const BUILTIN_TOOLS = [
 ];
 
 const editorWindow = () => {
+  if (toolsWebContents && !toolsWebContents.isDestroyed()) {
+    const owner = BrowserWindow.fromWebContents(toolsWebContents);
+    if (owner && !owner.isDestroyed()) return owner;
+  }
   const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
   return windows.find((w) => /studio\.html|index\.html|localhost:\d+\/?$/.test(w.webContents.getURL()) && w.isVisible())
     || windows.find((w) => w.isVisible())
