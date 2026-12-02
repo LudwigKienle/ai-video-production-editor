@@ -22,6 +22,15 @@ setSoundAudioServices({
   sonautoMusic: async (...args) => { calls.push({ service: 'sonauto', args }); return fakeItem(`so-${calls.length}`, 'song.mp3', 30); },
   sonautoAvailable: async () => true,
   demucs: async (...args) => { calls.push({ service: 'demucs', args }); return ['vocals', 'drums', 'bass', 'other'].map((n, i) => fakeItem(`st-${i}-${calls.length}`, `${n}.wav`, 8)); },
+  samAudio: async (...args) => {
+    calls.push({ service: 'sam', args });
+    return [fakeItem(`sam-t-${calls.length}`, 'sam_music.wav', 8), fakeItem(`sam-r-${calls.length}`, 'sam_without_music.wav', 8)].slice(0, (args[2] as { includeResidual?: boolean }).includeResidual === false ? 1 : 2);
+  },
+  mireloSfx: async (...args) => {
+    calls.push({ service: 'mirelo', args });
+    const n = (args[1] as { numSamples?: number }).numSamples ?? 2;
+    return Array.from({ length: n }, (_, i) => fakeItem(`mi-${i}-${calls.length}`, `mirelo_sfx_${i + 1}.wav`, 4));
+  },
   urlToPayload: async (url) => { calls.push({ service: 'payload', args: [url] }); return { base64: 'AAAA', mimeType: 'audio/wav' }; },
   masteringStatus: async () => ({ ready: masteringReady, available: true, error: masteringReady ? null : 'Python fehlt' }),
   masteringSetup: async () => { calls.push({ service: 'setup', args: [] }); masteringReady = true; return { ready: true, available: true }; },
@@ -191,5 +200,106 @@ test('mastering refuses when the environment is not ready; bad sources are repor
     assert.match(String(locked.message), /gesperrt/);
   } finally {
     mcp.dispose();
+  }
+});
+
+/* SAM Audio (sound_stems_separate model sam-audio) and Mirelo (sound_generate_sfx model mirelo) */
+const setupWithVideo = async () => {
+  const { ctx, state } = createTestContext({
+    timelineTracks: [{ id: 'v1', name: 'V1', type: 'video', isLocked: false, isMuted: false }, ...tracks()],
+    mediaItems: [
+      { id: 'm1', name: 'take.wav', type: 'audio', url: 'blob:m1', source: 'upload', duration: 10 },
+      { id: 'vid', name: 'seedance.mp4', type: 'video', url: 'file:///p/seedance.mp4', source: 'generated', duration: 12 },
+    ],
+    timelineClips: [{ id: 'vc', mediaId: 'vid', trackId: 'v1', start: 20, end: 26, duration: 6, speed: 1, sourceIn: 2, sourceOut: 8, effect: null } as TimelineClip],
+    playheadPosition: 0,
+    projectPath: '/projekt',
+  });
+  const mcp = await createMcpHarness(ctx);
+  return { ctx, state, mcp, mix: () => state.extras.soundMix as SoundMix | undefined };
+};
+
+test('sound_stems_separate with SAM Audio: video clip, preset prompt, target + residual aligned', async () => {
+  const env = await setupWithVideo();
+  try {
+    const r = await env.mcp.call('sound_stems_separate', { clipId: 'vc', model: 'sam-audio', prompt: 'music', acceleration: 'quality', rerankingCandidates: 20, confirm: true });
+    assert.equal(r.ok, true, String(r.message));
+    const call = calls.at(-1)!;
+    assert.equal(call.service, 'sam');
+    assert.equal(call.args[0], 'file:///p/seedance.mp4', 'video URL goes to the service (audio is extracted there)');
+    assert.equal(call.args[1], 'music');
+    assert.deepEqual([(call.args[2] as { acceleration: string }).acceleration, (call.args[2] as { rerankingCandidates: number }).rerankingCandidates, (call.args[2] as { includeResidual: boolean }).includeResidual], ['quality', 7, true]);
+    const placed = r.placed as Array<{ trackId: string; start: number }>;
+    assert.equal(placed.length, 2);
+    assert.ok(placed.every((p) => p.start === 20), 'both at the clip start');
+    assert.equal(env.mix()?.tracks[placed[0].trackId]?.role, 'music');
+    assert.notEqual(placed[0].trackId, placed[1].trackId);
+    assert.equal(r.prompt, 'music');
+  } finally {
+    env.mcp.dispose();
+  }
+});
+
+test('sound_stems_separate: a prompt alone selects SAM Audio; no residual on request; empty prompt refused', async () => {
+  const env = await setupWithVideo();
+  try {
+    const r = await env.mcp.call('sound_stems_separate', { mediaId: 'm1', prompt: 'footsteps', includeResidual: false, placeOnTimeline: false, confirm: true });
+    assert.equal(r.ok, true, String(r.message));
+    assert.equal(calls.at(-1)?.service, 'sam');
+    assert.equal((r.media as unknown[]).length, 1);
+    const before = calls.length;
+    const empty = await env.mcp.call('sound_stems_separate', { mediaId: 'm1', model: 'sam-audio', prompt: '  ', confirm: true });
+    assert.equal(empty.ok, false);
+    assert.match(String(empty.message), /Prompt/);
+    const unconfirmed = await env.mcp.call('sound_stems_separate', { mediaId: 'm1', prompt: 'sfx' });
+    assert.match(String(unconfirmed.message), /confirm: true/);
+    assert.equal(calls.filter((c, i) => i >= before && c.service === 'sam').length, 0, 'no provider call');
+  } finally {
+    env.mcp.dispose();
+  }
+});
+
+test('sound_generate_sfx with Mirelo: clip offset/length, first candidate on the timeline, rest in the pool', async () => {
+  const env = await setupWithVideo();
+  try {
+    const r = await env.mcp.call('sound_generate_sfx', { clipId: 'vc', prompt: 'boots on gravel', numSamples: 3, confirm: true });
+    assert.equal(r.ok, true, String(r.message));
+    assert.equal(r.provider, 'mirelo');
+    const call = calls.at(-1)!;
+    assert.equal(call.service, 'mirelo');
+    assert.equal(call.args[0], 'file:///p/seedance.mp4');
+    const opts = call.args[1] as { startOffset: number; duration: number; numSamples: number; textPrompt: string };
+    assert.deepEqual([opts.startOffset, opts.duration, opts.numSamples, opts.textPrompt], [2, 6, 3, 'boots on gravel']);
+    assert.equal((r.media as unknown[]).length, 3);
+    const onTimeline = (r.placed as Array<{ trackId?: string; start?: number }>).filter((p) => p.trackId);
+    assert.equal(onTimeline.length, 1);
+    assert.equal(onTimeline[0].start, 20, 'at the clip start');
+    assert.equal(env.mix()?.tracks[onTimeline[0].trackId!]?.role, 'effects');
+    assert.equal(env.state.mediaItems.filter((m) => m.generatedBy === 'Mirelo SFX 1.5').length, 3);
+  } finally {
+    env.mcp.dispose();
+  }
+});
+
+test('sound_generate_sfx with Mirelo: videoPath, duration capped at 10 s, placeAllCandidates; errors', async () => {
+  const env = await setupWithVideo();
+  try {
+    const r = await env.mcp.call('sound_generate_sfx', { model: 'mirelo', videoPath: '/Users/x/clip.mp4', duration: 30, startOffset: 1.5, placeAllCandidates: true, confirm: true });
+    assert.equal(r.ok, true, String(r.message));
+    const call = calls.at(-1)!;
+    assert.equal(call.args[0], 'file:///Users/x/clip.mp4');
+    assert.deepEqual([(call.args[1] as { duration: number }).duration, (call.args[1] as { startOffset: number }).startOffset], [10, 1.5]);
+    assert.equal((r.placed as Array<{ trackId?: string }>).filter((p) => p.trackId).length, 2);
+
+    const noVideo = await env.mcp.call('sound_generate_sfx', { model: 'mirelo', confirm: true });
+    assert.match(String(noVideo.message), /Video/);
+    const audioMedia = await env.mcp.call('sound_generate_sfx', { mediaId: 'm1', confirm: true });
+    assert.match(String(audioMedia.message), /Video/);
+    const unconfirmed = await env.mcp.call('sound_generate_sfx', { clipId: 'vc' });
+    assert.match(String(unconfirmed.message), /confirm: true/);
+    const lyriaWithoutPrompt = await env.mcp.call('sound_generate_sfx', { confirm: true });
+    assert.equal(lyriaWithoutPrompt.ok, false, 'lyria2 still needs a prompt');
+  } finally {
+    env.mcp.dispose();
   }
 });

@@ -224,6 +224,8 @@ const falTaskKind = (model: string): TaskKind => {
     const normalized = model.toLowerCase();
     if (normalized.includes('3d') || normalized.includes('trellis') || normalized.includes('rodin')) return '3d';
     const kind = inferFalKind(model);
+    if (kind === 'video' && !/video-to-audio/.test(normalized)) return 'video';
+    if (/sam-audio|mirelo|sfx|video-to-audio|text-to-audio|music|speech|tts/.test(normalized)) return 'audio';
     return kind === 'video' ? 'video' : 'image';
 };
 

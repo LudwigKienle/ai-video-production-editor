@@ -9,12 +9,15 @@ import {
   separateAudioWithDemucs,
 } from '../../services/replicateService';
 import { generateMusicWithSonauto, hasSonautoApiKey } from '../../services/sonautoService';
+import { SAM_AUDIO_PRESETS, generateSfxWithMirelo, hasFalAudioAccess, separateAudioWithSamAudio } from '../../services/falAudioService';
+import type { SamAudioPresetId } from '../../services/falAudioHelpers';
 import { fileToBase64, getBase64FromUrl } from '../../utils/helpers';
 import type { LibraryAsset } from '../../hooks/useLibraryAssets';
 import { formatTimecode } from '../../utils/timecode';
 
 /**
- * Sound browser: AI generation (voice, music, SFX, stems), project and library
+ * Sound browser: AI generation (voice, music, SFX incl. Mirelo video-to-audio,
+ * stems incl. SAM Audio prompt separation), project and library
  * audio, and mastering. Moved unchanged in behaviour from the former Sound page;
  * shared by all three sound views.
  */
@@ -37,6 +40,9 @@ type VoiceProvider = 'elevenlabs' | 'minimax';
 type MusicProvider = 'lyria2' | 'sonauto-v3';
 type BrowserTab = 'generate' | 'library' | 'master';
 type GenerateTool = 'voice' | 'music' | 'sfx' | 'stems';
+type SfxModel = 'lyria2' | 'mirelo';
+type StemModel = 'demucs' | 'sam-audio';
+type SamPreset = SamAudioPresetId | 'custom';
 
 const GENERATE_TOOLS: Array<{ id: GenerateTool; label: string }> = [
   { id: 'voice', label: 'Stimme' },
@@ -74,9 +80,21 @@ const SoundBrowser: React.FC<SoundBrowserProps> = (props) => {
   const [sonautoInstrumental, setSonautoInstrumental] = useState(true);
   const [sfxPrompt, setSfxPrompt] = useState('');
   const [sfxDuration, setSfxDuration] = useState(6);
+  const [sfxModel, setSfxModel] = useState<SfxModel>('lyria2');
+  const [mireloFile, setMireloFile] = useState<File | null>(null);
+  const [mireloUrl, setMireloUrl] = useState('');
+  const [mireloSourceName, setMireloSourceName] = useState('');
+  const [mireloStart, setMireloStart] = useState(0);
+  const [mireloDuration, setMireloDuration] = useState(10);
+  const [mireloSamples, setMireloSamples] = useState(2);
 
   const [demucsFile, setDemucsFile] = useState<File | null>(null);
   const [demucsUrl, setDemucsUrl] = useState('');
+  const [stemModel, setStemModel] = useState<StemModel>('demucs');
+  const [samPreset, setSamPreset] = useState<SamPreset>('music');
+  const [samCustomPrompt, setSamCustomPrompt] = useState('');
+  const [samIncludeResidual, setSamIncludeResidual] = useState(true);
+  const [samAcceleration, setSamAcceleration] = useState<'fast' | 'balanced' | 'quality'>('balanced');
   const [librarySearch, setLibrarySearch] = useState('');
   const [placeOnTimeline, setPlaceOnTimeline] = useState(true);
 
@@ -200,7 +218,88 @@ const SoundBrowser: React.FC<SoundBrowserProps> = (props) => {
     }
   };
 
+  /** Candidates: the first goes where results go (timeline or pool), the rest into the pool for auditioning. */
+  const handleAddCandidates = (items: MediaItem[], label: string) => {
+    items.forEach((item, index) => {
+      if (index === 0) { handleAddGenerated(item, label); return; }
+      const withMeta = { ...item, generatedBy: label };
+      onAddGeneratedMedia(withMeta);
+      setGenerated((prev) => [withMeta, ...prev].slice(0, 12));
+    });
+  };
+
+  /** Local file → object URL (the fal service loads and uploads it); revoked afterwards. */
+  const withSourceUrl = async <T,>(file: File | null, url: string, run: (source: string, name: string) => Promise<T>): Promise<T | null> => {
+    if (file) {
+      const objectUrl = URL.createObjectURL(file);
+      try { return await run(objectUrl, file.name); } finally { URL.revokeObjectURL(objectUrl); }
+    }
+    const trimmed = url.trim();
+    if (!trimmed) return null;
+    return run(trimmed, trimmed.split(/[?#]/)[0].split('/').pop() || 'source');
+  };
+
+  const samPrompt = samPreset === 'custom' ? samCustomPrompt.trim() : samPreset;
+
+  const handleSamAudio = async () => {
+    if (!hasFalAudioAccess()) { setStatus('Add a FAL API key in Settings to separate with SAM Audio.'); return; }
+    if (!samPrompt) { setStatus('Describe the sound to isolate first (e.g. footsteps).'); return; }
+    if (!demucsFile && !demucsUrl.trim()) { setStatus('Choose an audio or video file, a library clip or the selected clip first.'); return; }
+    setIsRunning(true);
+    setStatus('Separating with SAM Audio…');
+    try {
+      const items = await withSourceUrl(demucsFile, demucsUrl, (source, name) => separateAudioWithSamAudio(source, samPrompt, {
+        includeResidual: samIncludeResidual,
+        acceleration: samAcceleration,
+        sourceName: name,
+        onStatus: (message) => setStatus(message),
+      }));
+      (items || []).forEach((item) => handleAddGenerated(item, item.generatedBy || 'SAM Audio'));
+      const n = items?.length ?? 0;
+      setStatus(`${n === 2 ? 'Isolated sound and residual' : 'Isolated sound'} ${placeOnTimeline ? 'placed at the playhead.' : 'added to the project.'}`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'SAM Audio separation failed.');
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const handleMirelo = async () => {
+    if (!hasFalAudioAccess()) { setStatus('Add a FAL API key in Settings to generate with Mirelo.'); return; }
+    if (!mireloFile && !mireloUrl.trim()) { setStatus('Choose a video: the selected clip, a file or a URL.'); return; }
+    setIsRunning(true);
+    setStatus('Generating SFX from video…');
+    try {
+      const items = await withSourceUrl(mireloFile, mireloUrl, (source, name) => generateSfxWithMirelo(source, {
+        textPrompt: sfxPrompt,
+        startOffset: mireloStart,
+        duration: mireloDuration,
+        numSamples: mireloSamples,
+        sourceName: mireloSourceName || name,
+        onStatus: (message) => setStatus(message),
+      }));
+      handleAddCandidates(items || [], 'Mirelo SFX 1.5');
+      const n = items?.length ?? 0;
+      setStatus(`${n} SFX candidate${n === 1 ? '' : 's'}: first ${placeOnTimeline ? 'placed at the playhead' : 'added to the project'}, all in Projekt audio.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Mirelo SFX failed.');
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
   const selectedClipMedia = selectedClip ? mediaItems.find((item) => item.id === selectedClip.mediaId) : null;
+  const useSelectedClipForMirelo = () => {
+    if (!selectedClip || !selectedClipMedia || selectedClipMedia.type !== 'video') return;
+    const inPoint = Math.max(0, selectedClip.sourceIn ?? 0);
+    const length = typeof selectedClip.sourceOut === 'number' ? selectedClip.sourceOut - inPoint : selectedClip.end - selectedClip.start;
+    setMireloUrl(selectedClipMedia.url);
+    setMireloFile(null);
+    setMireloSourceName(selectedClipMedia.name);
+    setMireloStart(Math.round(inPoint * 100) / 100);
+    setMireloDuration(Math.min(10, Math.max(1, Math.round(length * 100) / 100 || 10)));
+    setStatus(`Using “${selectedClipMedia.name}” as the video for Mirelo.`);
+  };
   const useSelectedClipForStems = () => {
     if (!selectedClipMedia) return;
     setDemucsUrl(selectedClipMedia.url);
@@ -261,24 +360,82 @@ const SoundBrowser: React.FC<SoundBrowserProps> = (props) => {
 
       {generateTool === 'sfx' && (
         <div className="fl-form">
-          <textarea value={sfxPrompt} onChange={(event) => setSfxPrompt(event.target.value)} placeholder="Whoosh, Einschlag, Regen auf Blechdach…" rows={4} className="app-textarea" />
-          <label className="fl-form__inline">Dauer<input type="number" min={2} max={60} value={sfxDuration} onChange={(event) => setSfxDuration(Number(event.target.value) || 6)} className="app-input" /><span>s</span></label>
-          <button className="app-button app-primary w-full" data-automation-id="sound-generate-sfx" onClick={() => handleGenerateMusic('sfx')} disabled={isRunning}>{isRunning ? 'Erzeuge…' : 'SFX erzeugen'}</button>
+          <select value={sfxModel} onChange={(event) => setSfxModel(event.target.value as SfxModel)} className="app-select" data-automation-id="sound-sfx-model" aria-label="SFX model">
+            <option value="lyria2">Google Lyria 2 · from text</option>
+            <option value="mirelo">Mirelo SFX 1.5 · from video</option>
+          </select>
+          {sfxModel === 'lyria2' ? (
+            <>
+              <textarea value={sfxPrompt} onChange={(event) => setSfxPrompt(event.target.value)} placeholder="Whoosh, Einschlag, Regen auf Blechdach…" rows={4} className="app-textarea" />
+              <label className="fl-form__inline">Dauer<input type="number" min={2} max={60} value={sfxDuration} onChange={(event) => setSfxDuration(Number(event.target.value) || 6)} className="app-input" /><span>s</span></label>
+              <button className="app-button app-primary w-full" data-automation-id="sound-generate-sfx" onClick={() => handleGenerateMusic('sfx')} disabled={isRunning}>{isRunning ? 'Erzeuge…' : 'SFX erzeugen'}</button>
+            </>
+          ) : (
+            <>
+              <p className="fl-form__hint">Sound effects that follow the picture: up to 10 s of the video, 2–8 candidates. The first lands where results go, all appear under Projekt in the library.</p>
+              {selectedClipMedia && selectedClipMedia.type === 'video' && (
+                <button type="button" className="edit-text-btn edit-text-btn--outline w-full justify-center" onClick={useSelectedClipForMirelo}>Use selected clip · {selectedClipMedia.name}</button>
+              )}
+              <label className="fl-form__file">
+                <span>{mireloFile ? mireloFile.name : mireloUrl && mireloSourceName ? mireloSourceName : 'Choose a video file'}</span>
+                <input type="file" accept="video/*" onChange={(event) => { const file = event.target.files?.[0] || null; setMireloFile(file); if (file) { setMireloUrl(''); setMireloSourceName(file.name); } }} />
+              </label>
+              <input value={mireloUrl} onChange={(event) => { setMireloUrl(event.target.value); setMireloSourceName(''); if (event.target.value) setMireloFile(null); }} placeholder="…or paste a video URL" className="app-input" />
+              <textarea value={sfxPrompt} onChange={(event) => setSfxPrompt(event.target.value)} placeholder="Optional: Schritte auf Kies, entfernte Explosionen…" rows={3} className="app-textarea" />
+              <label className="fl-form__inline">Start<input type="number" min={0} step={0.1} value={mireloStart} onChange={(event) => setMireloStart(Math.max(0, Number(event.target.value) || 0))} className="app-input" /><span>s</span></label>
+              <label className="fl-form__inline">Dauer<input type="number" min={1} max={10} step={0.5} value={mireloDuration} onChange={(event) => setMireloDuration(Math.min(10, Math.max(1, Number(event.target.value) || 10)))} className="app-input" /><span>s</span></label>
+              <label className="fl-form__inline">Varianten<input type="number" min={2} max={8} value={mireloSamples} onChange={(event) => setMireloSamples(Math.min(8, Math.max(2, Math.round(Number(event.target.value)) || 2)))} className="app-input" /></label>
+              <button className="app-button app-primary w-full" data-automation-id="sound-generate-sfx-mirelo" onClick={handleMirelo} disabled={isRunning}>{isRunning ? 'Erzeuge…' : 'SFX aus Video erzeugen'}</button>
+            </>
+          )}
         </div>
       )}
 
       {generateTool === 'stems' && (
         <div className="fl-form">
-          <p className="fl-form__hint">Split a mix into vocals, drums, bass and other with Demucs.</p>
+          <select value={stemModel} onChange={(event) => setStemModel(event.target.value as StemModel)} className="app-select" data-automation-id="sound-stems-model" aria-label="Stem model">
+            <option value="demucs">Demucs · vocals, drums, bass, other</option>
+            <option value="sam-audio">SAM Audio · separate by prompt</option>
+          </select>
+          <p className="fl-form__hint">{stemModel === 'demucs'
+            ? 'Split a mix into vocals, drums, bass and other with Demucs.'
+            : 'Isolate one sound by prompt and keep the rest: e.g. pull music, sound effects or dialogue apart in a Seedance/Veo clip. Video works too (the audio track is extracted).'}</p>
+          {stemModel === 'sam-audio' && (
+            <>
+              <div className="fl-gen__tools" role="radiogroup" aria-label="Sound to isolate">
+                {[...SAM_AUDIO_PRESETS.map((preset) => ({ id: preset.id as SamPreset, label: preset.label })), { id: 'custom' as SamPreset, label: 'Custom' }].map((preset) => (
+                  <button key={preset.id} type="button" role="radio" aria-checked={samPreset === preset.id} data-automation-id={`sound-sam-preset-${preset.id}`} className={`fl-gen__tool ${samPreset === preset.id ? 'fl-gen__tool--active' : ''}`} onClick={() => setSamPreset(preset.id)}>{preset.label}</button>
+                ))}
+              </div>
+              {samPreset === 'custom' && (
+                <input value={samCustomPrompt} onChange={(event) => setSamCustomPrompt(event.target.value)} placeholder="Sound to isolate, e.g. footsteps, dog barking" className="app-input" aria-label="Custom SAM Audio prompt" />
+              )}
+              <label className="fl-form__check"><input type="checkbox" checked={samIncludeResidual} onChange={(event) => setSamIncludeResidual(event.target.checked)} />Also keep the rest (everything else)</label>
+              <details className="fl-form__advanced">
+                <summary>SAM Audio settings</summary>
+                <label>Quality
+                  <select value={samAcceleration} onChange={(event) => setSamAcceleration(event.target.value as 'fast' | 'balanced' | 'quality')} className="app-select">
+                    <option value="fast">Fast</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="quality">Quality</option>
+                  </select>
+                </label>
+              </details>
+            </>
+          )}
           {selectedClipMedia && (selectedClipMedia.type === 'audio' || selectedClipMedia.type === 'video') && (
             <button type="button" className="edit-text-btn edit-text-btn--outline w-full justify-center" onClick={useSelectedClipForStems}>Use selected clip · {selectedClipMedia.name}</button>
           )}
           <label className="fl-form__file">
-            <span>{demucsFile ? demucsFile.name : 'Choose an audio file'}</span>
-            <input type="file" accept="audio/*" onChange={(event) => { setDemucsFile(event.target.files?.[0] || null); if (event.target.files?.[0]) setDemucsUrl(''); }} />
+            <span>{demucsFile ? demucsFile.name : stemModel === 'sam-audio' ? 'Choose an audio or video file' : 'Choose an audio file'}</span>
+            <input type="file" accept={stemModel === 'sam-audio' ? 'audio/*,video/*' : 'audio/*'} onChange={(event) => { setDemucsFile(event.target.files?.[0] || null); if (event.target.files?.[0]) setDemucsUrl(''); }} />
           </label>
-          <input value={demucsUrl} onChange={(event) => { setDemucsUrl(event.target.value); if (event.target.value) setDemucsFile(null); }} placeholder="…or paste an audio URL" className="app-input" />
-          <button className="app-button app-primary w-full" data-automation-id="sound-generate-stems" onClick={handleDemucs} disabled={isRunning}>{isRunning ? 'Trenne…' : 'Stems trennen'}</button>
+          <input value={demucsUrl} onChange={(event) => { setDemucsUrl(event.target.value); if (event.target.value) setDemucsFile(null); }} placeholder={stemModel === 'sam-audio' ? '…or paste an audio or video URL' : '…or paste an audio URL'} className="app-input" />
+          {stemModel === 'demucs' ? (
+            <button className="app-button app-primary w-full" data-automation-id="sound-generate-stems" onClick={handleDemucs} disabled={isRunning}>{isRunning ? 'Trenne…' : 'Stems trennen'}</button>
+          ) : (
+            <button className="app-button app-primary w-full" data-automation-id="sound-generate-stems-sam" onClick={handleSamAudio} disabled={isRunning}>{isRunning ? 'Trenne…' : `${samPreset === 'custom' ? 'Sound' : SAM_AUDIO_PRESETS.find((p) => p.id === samPreset)?.label ?? 'Sound'} isolieren`}</button>
+          )}
         </div>
       )}
 
