@@ -30,6 +30,14 @@ contextBridge.exposeInMainWorld('electron', {
     bakeVideoFrame: (payload) => ipcRenderer.invoke('fx:bakeVideoFrame', payload),
     bakeVideoEnd: (payload) => ipcRenderer.invoke('fx:bakeVideoEnd', payload),
   },
+  playback: {
+    cacheBegin: (payload) => ipcRenderer.invoke('playback:cacheBegin', payload),
+    cacheFrame: (payload) => ipcRenderer.invoke('playback:cacheFrame', payload),
+    cacheEnd: (payload) => ipcRenderer.invoke('playback:cacheEnd', payload),
+    cacheList: () => ipcRenderer.invoke('playback:cacheList'),
+    cacheClear: (payload) => ipcRenderer.invoke('playback:cacheClear', payload || {}),
+    prepareMedia: (payload) => ipcRenderer.invoke('playback:prepareMedia', payload),
+  },
   mediaBrowse: {
     listDir: (dirPath) => ipcRenderer.invoke('media:listDir', dirPath),
     places: () => ipcRenderer.invoke('media:places'),

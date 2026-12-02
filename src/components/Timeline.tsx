@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { EffectType, TimelineClip, MediaItem, TimelineTrack, WaveformCache } from '../types';
 import { VideoIcon, AudioIcon, ScissorsIcon, MagnetIcon, LockIcon, UnlockIcon, MuteIcon, WandSparklesIcon, ZoomInIcon, ZoomOutIcon, FitViewIcon, SoloIcon, LayersIcon, TrashIcon, SkipBackIcon, SkipForwardIcon } from './icons';
 import { formatTimecode, formatRulerLabel, pickRulerStep } from '../utils/timecode';
+import RenderBar from '../playback/RenderBar';
 import Waveform from './Waveform';
 import { getClipEffectLayers } from '../utils/effects';
 import type { LibraryAsset } from '../hooks/useLibraryAssets';
@@ -1496,6 +1497,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
                   {marker.duration > 0 && <span className="tl-ruler__marker-span" style={{ width: `${marker.duration * pxPerSec}px` }} />}
                 </div>
               ))}
+              <RenderBar pxPerSec={pxPerSec} />
               <div className="tl-ruler__playhead" style={{ left: `${playheadPosition * pxPerSec}px` }} onMouseDown={handlePlayheadMouseDown} />
             </div>
           </div>

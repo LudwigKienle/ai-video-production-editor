@@ -39,6 +39,7 @@ import MusicAssistantPanel from '../components/MusicAssistantPanel';
 import { VideoSegment } from '../services/autoCutService';
 import { useLibraryAssets, type LibraryAsset } from '../hooks/useLibraryAssets';
 import { ArrowDownToLine, ArrowRightToLine, ArrowUpFromLine, FoldHorizontal, Frame, Maximize } from 'lucide-react';
+import PlaybackMenu from '../playback/PlaybackMenu';
 import { createFxInstance } from '../fx/registry';
 import ProDock from './edit-pro/ProDock';
 import {
@@ -1696,8 +1697,8 @@ const EditWorkspace: React.FC<EditWorkspaceProps> = (props) => {
         },
         [EDIT_LIVE.resolution]: (args) => {
             const next = { ...playbackRes };
-            if (args.program !== undefined) { if (!isPlaybackResolution(args.program)) throw new Error('program must be full, half or quarter.'); next.program = args.program; }
-            if (args.source !== undefined) { if (!isPlaybackResolution(args.source)) throw new Error('source must be full, half or quarter.'); next.source = args.source; }
+            if (args.program !== undefined) { if (!isPlaybackResolution(args.program)) throw new Error('program must be full, half, quarter or eighth.'); next.program = args.program; }
+            if (args.source !== undefined) { if (!isPlaybackResolution(args.source)) throw new Error('source must be full, half, quarter or eighth.'); next.source = args.source; }
             setPlaybackRes(next);
             return { playbackResolution: next, fxMaxDimension: fxMaxDimensionFor(next.program, preview.width, preview.height) ?? null };
         },
@@ -1958,7 +1959,7 @@ const EditWorkspace: React.FC<EditWorkspaceProps> = (props) => {
                 <PreviewPlayer
                     timelineClips={timelineClips} timelineTracks={timelineTracks} mediaItems={mediaItems}
                     playheadPosition={props.playheadPosition} isPlaying={props.isPlaying} onTogglePlayback={props.onTogglePlayback}
-                    canvasWidth={preview.width} canvasHeight={preview.height} aspectStyle={aspect} showControls={false}
+                    canvasWidth={preview.width} canvasHeight={preview.height} aspectStyle={aspect} monitor monitorInOut={{ start: pgmIn, end: pgmOut }} showControls={false}
                 />
                 {(guides !== 'off' || maskRatio) && fitted && (
                     <div className="edit-guides" style={{ left: fitted.left, top: fitted.top, width: fitted.width, height: fitted.height }} aria-hidden>
@@ -2074,7 +2075,7 @@ const EditWorkspace: React.FC<EditWorkspaceProps> = (props) => {
                         <PreviewPlayer
                             timelineClips={programClips} timelineTracks={timelineTracks} mediaItems={mediaItems}
                             playheadPosition={props.playheadPosition} isPlaying={props.isPlaying} onTogglePlayback={props.onTogglePlayback}
-                            canvasWidth={preview.width} canvasHeight={preview.height} aspectStyle={aspect} showControls={false}
+                            canvasWidth={preview.width} canvasHeight={preview.height} aspectStyle={aspect} monitor monitorInOut={{ start: pgmIn, end: pgmOut }} showControls={false}
                         />
                     </PlaybackResolutionContext.Provider>
                     {(guides !== 'off' || maskRatio) && (
@@ -2139,6 +2140,7 @@ const EditWorkspace: React.FC<EditWorkspaceProps> = (props) => {
                     {MONITOR_ZOOM_OPTIONS.map((option) => <option key={String(option.value)} value={String(option.value)}>{option.label}</option>)}
                 </select>
                 {renderResolutionSelect('program')}
+                <PlaybackMenu />
                 <button
                     type="button"
                     className={`ppx-icon ${pro.safeMargins ? 'ppx-icon--on' : ''}`}
@@ -2531,7 +2533,7 @@ const EditWorkspace: React.FC<EditWorkspaceProps> = (props) => {
                         <PreviewPlayer
                             timelineClips={programClips} timelineTracks={timelineTracks} mediaItems={mediaItems}
                             playheadPosition={props.playheadPosition} isPlaying={props.isPlaying} onTogglePlayback={props.onTogglePlayback}
-                            canvasWidth={preview.width} canvasHeight={preview.height} showControls={true}
+                            canvasWidth={preview.width} canvasHeight={preview.height} monitor monitorInOut={{ start: pgmIn, end: pgmOut }} showControls={true}
                         />
                     </PlaybackResolutionContext.Provider>
                 </FullscreenMonitor>

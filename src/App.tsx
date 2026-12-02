@@ -2665,17 +2665,29 @@ function App() {
         const totalDuration = Math.max(...timelineClips.map(c => c.end), 0);
         let lastTime = performance.now();
         let current = playheadRef.current;
+        // playheadRef follows the playhead state one render late. Only a value this clock did
+        // not publish is a seek; resyncing to a merely lagging ref (slow frame) would set the
+        // clock back and play slower than real time (measured ~0.8x on heavy projects).
+        let seenRef = playheadRef.current;
+        const published = new Set<number>([current]);
 
         const tick = () => {
             const now = performance.now();
             const delta = (now - lastTime) / 1000;
             lastTime = now;
 
-            if (Math.abs(playheadRef.current - current) > 0.05) {
-                current = playheadRef.current;
+            const refValue = playheadRef.current;
+            if (refValue !== seenRef) {
+                seenRef = refValue;
+                if (!published.has(refValue)) {
+                    current = refValue;
+                    published.clear();
+                }
             }
 
             current = Math.min(current + delta, totalDuration);
+            published.add(current);
+            if (published.size > 240) published.delete(published.values().next().value as number);
             setPlayheadPosition(current);
             if (current >= totalDuration) {
                 setIsPlaying(false);

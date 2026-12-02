@@ -15,6 +15,14 @@ declare global {
                 bakeVideoEnd: (payload: { sessionId: string; cancel?: boolean }) => Promise<{ ok: boolean; path?: string; url?: string; canceled?: boolean; error?: string }>;
             };
             ofx?: import('./fx/ofx').OfxBridge;
+            playback?: {
+                cacheBegin: (payload: { key: string; fps: number }) => Promise<{ ok: boolean; sessionId?: string; encoder?: string; error?: string }>;
+                cacheFrame: (payload: { sessionId: string; jpeg: Uint8Array | ArrayBuffer }) => Promise<{ ok: boolean; error?: string }>;
+                cacheEnd: (payload: { sessionId: string; cancel?: boolean }) => Promise<{ ok: boolean; key?: string; path?: string; url?: string; canceled?: boolean; error?: string }>;
+                cacheList: () => Promise<{ ok: boolean; dir?: string; entries: Array<{ key: string; path: string; url: string; bytes: number; mtimeMs: number }>; totalBytes?: number; error?: string }>;
+                cacheClear: (payload?: { keys?: string[] }) => Promise<{ ok: boolean; removed?: number; error?: string }>;
+                prepareMedia: (payload: { filePath: string; fileName?: string; variant: 'proxy' | 'optimized' }) => Promise<{ ok: boolean; variant?: 'proxy' | 'optimized'; sourcePath?: string; path?: string; url?: string; durationSeconds?: number | null; error?: string }>;
+            };
             project: {
                 selectFolder: () => Promise<string | null>;
                 selectFile: () => Promise<string | null>;

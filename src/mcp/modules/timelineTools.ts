@@ -370,8 +370,8 @@ export const TIMELINE_TOOL_MODULE: StudioToolModule = {
         },
         {
             name: 'timeline_set_playback_resolution',
-            description: 'Playback resolution of the program / source monitor: full, half, quarter (GPU effect preview only; export stays full).',
-            parameters: { type: 'object', properties: { program: { type: 'string', enum: ['full', 'half', 'quarter'] }, source: { type: 'string', enum: ['full', 'half', 'quarter'] } } },
+            description: 'Playback resolution of the program / source monitor: full, half, quarter, eighth. While playing, the program monitor draws at this fraction of the sequence size (unless High Quality Playback is on, see playback_settings_set); export stays full.',
+            parameters: { type: 'object', properties: { program: { type: 'string', enum: ['full', 'half', 'quarter', 'eighth'] }, source: { type: 'string', enum: ['full', 'half', 'quarter', 'eighth'] } } },
             handler: (args, ctx) => live(EDIT_LIVE.resolution, { program: args.program, source: args.source }, ctx),
         },
         {

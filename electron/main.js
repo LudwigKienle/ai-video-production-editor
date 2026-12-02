@@ -9,6 +9,7 @@ const { renderTimeline, prepareVideoProxy, resolveSourcePath, ffmpegBinaryPath }
 const { registerFxBakeIpc } = require('./fx-bake');
 const { registerOfxIpc } = require('./ofx/registerOfxIpc');
 const { registerMediaBrowseIpc } = require('./media-browse');
+const { registerPlaybackCacheIpc } = require('./playback-cache');
 const {
   ensureAudioMasteringEnvironment,
   probeAudioMasteringEnvironment,
@@ -444,6 +445,12 @@ const ofxIpc = registerOfxIpc(ipcMain, { getFfmpegPath: () => ffmpegBinaryPath }
 app.on('will-quit', () => ofxIpc.dispose());
 // Read-only folder browsing for the Media (import) page.
 registerMediaBrowseIpc(ipcMain, { getPath: (name) => app.getPath(name) });
+// Playback performance: render cache files and Optimized Media (src/playback/).
+registerPlaybackCacheIpc(ipcMain, {
+  getFfmpegPath: () => ffmpegBinaryPath,
+  getCacheRoot: () => path.join(app.getPath('userData'), 'media-cache'),
+  prepareVideoProxy,
+});
 
 ipcMain.handle('project:exportVideo', async (event, { folderPath, project, settings }) => {
   try {

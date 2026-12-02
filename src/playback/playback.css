@@ -1,0 +1,32 @@
+/* Playback performance UI: timeline render bar and the program monitor's Wiedergabe menu. */
+
+.pb-renderbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  pointer-events: none;
+  z-index: 3;
+}
+.pb-renderbar__run { position: absolute; top: 0; bottom: 0; }
+.pb-renderbar__run--heavy { background: #e5484d; }
+.pb-renderbar__run--light { background: #e5c03b; }
+.pb-renderbar__run--rendered { background: #3fb950; }
+.pb-renderbar__run--active { background: rgb(255 255 255 / 0.55); animation: pb-pulse 1s ease-in-out infinite alternate; }
+@keyframes pb-pulse { from { opacity: 0.35; } to { opacity: 0.9; } }
+
+.pb-menu__btn--busy { color: #3fb950 !important; }
+.pb-menu__btn--warn { color: #e5c03b !important; }
+.pb-menu__panel { min-width: 280px; padding: 6px 0; font-size: 12px; color: #ddd; }
+.pb-menu__head { padding: 6px 10px 2px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: #8a8a90; }
+.pb-menu__row { display: flex; align-items: center; gap: 6px; padding: 3px 10px; cursor: pointer; }
+.pb-menu__row--split { justify-content: space-between; cursor: default; }
+.pb-menu__row input { margin: 0; }
+.pb-menu__actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px; }
+.pb-menu__actions .ppx-btn { font-size: 11px; }
+.pb-menu__stat { padding: 3px 10px; font-size: 11px; line-height: 1.4; color: #a9a9ae; }
+.pb-menu__stat--busy { color: #cfe9d4; }
+.pb-menu__stat--msg { color: #e8e8ea; }
+.pb-menu__bar { margin-top: 3px; height: 3px; background: rgb(255 255 255 / 0.12); border-radius: 2px; overflow: hidden; }
+.pb-menu__bar > span { display: block; height: 100%; background: #3fb950; }
