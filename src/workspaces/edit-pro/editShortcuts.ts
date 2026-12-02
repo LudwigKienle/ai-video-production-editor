@@ -100,4 +100,5 @@ export const EDIT_SHORTCUT_DOCS: Array<{ keys: string; desc: string }> = [
     { keys: '= / - / \\', desc: 'Timeline zoomen / Sequenz einpassen' },
     { keys: 'Shift+= / Shift+-', desc: 'Alle Spuren höher / niedriger' },
     { keys: 'Shift+Entf / Alt+Entf', desc: 'Löschen und Lücke schließen' },
+    { keys: 'D', desc: 'Ausgewählten Clip deaktivieren / aktivieren (bleibt liegen, wird nicht abgespielt/exportiert)' },
 ];

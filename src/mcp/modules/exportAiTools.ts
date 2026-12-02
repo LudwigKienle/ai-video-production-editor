@@ -12,6 +12,7 @@ import { invokeLiveCommand } from '../liveCommands.ts';
 import { writeProjectTextFile } from '../projectFiles.ts';
 import { createServiceLoader } from '../serviceLoader.ts';
 import { numArg, registerStudioToolModule, str, type StudioToolContext, type StudioToolModule } from '../toolModules.ts';
+import { enabledClips } from '../../workspaces/edit-pro/clipEnable.ts';
 
 /** Same values as the Export page's style select (local FFmpeg filter). */
 export const STYLE_TRANSFER_PRESETS = ['none', 'van-gogh', 'anime', 'watercolor', 'comic', 'cinematic-noir'];
@@ -43,7 +44,7 @@ export const exportLib = createServiceLoader<ExportLib>(async () => {
 
 const project = (ctx: StudioToolContext) => {
   const state = ctx.getState();
-  return { mediaItems: state.mediaItems, timelineClips: state.timelineClips, timelineTracks: state.timelineTracks };
+  return { mediaItems: state.mediaItems, timelineClips: enabledClips(state.timelineClips), timelineTracks: state.timelineTracks };
 };
 const timelineDuration = (ctx: StudioToolContext) => ctx.getState().timelineClips.reduce((max, clip) => Math.max(max, Number(clip.end) || 0), 0);
 const jobCtx = (ctx: StudioToolContext) => {
@@ -162,7 +163,7 @@ export const EXPORT_AI_TOOL_MODULE: StudioToolModule = {
         if (state.timelineClips.length === 0) blockers.push('The timeline is empty.');
         if (settings.engine !== 'browser' && !desktop) blockers.push('FFmpeg export needs the desktop app (in the browser use the browser engine, PNG still or interchange files).');
         if (settings.engine !== 'browser' && !state.projectPath) blockers.push('Save the project in a folder first.');
-        const issues = (await exportLib.get()).ffmpegPreflight(state.timelineClips, state.mediaItems, state.timelineTracks);
+        const issues = (await exportLib.get()).ffmpegPreflight(enabledClips(state.timelineClips), state.mediaItems, state.timelineTracks);
         return { ready: blockers.length === 0 && issues.length === 0, blockers, issues, engine: settings.engine };
       },
     },

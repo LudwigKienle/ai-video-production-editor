@@ -477,6 +477,8 @@ export type TimelineClip = {
     tolerance: number;
   };
   kenBurns?: KenBurnsConfig;
+  /** Clip disabled (Resolve "D"): stays on the timeline, skipped by playback and export. Missing = enabled. */
+  disabled?: boolean;
 };
 
 export enum EffectType {

@@ -923,7 +923,8 @@ const computeClipTiming = (clip, end, start) => {
  * - allowEmptyVisual: don't throw when no picture clip is active (delivery handles black/silence).
  */
 const buildRenderPlan = ({ folderPath, project, includeAudio = false, audioOnly = false, allowEmptyVisual = false }) => {
-    const timelineClips = Array.isArray(project?.timelineClips) ? project.timelineClips : [];
+    // Disabled clips (Edit page "D") stay on the timeline but are not rendered.
+    const timelineClips = (Array.isArray(project?.timelineClips) ? project.timelineClips : []).filter((clip) => clip && clip.disabled !== true);
     const mediaItems = Array.isArray(project?.mediaItems) ? project.mediaItems : [];
     const mediaById = new Map(mediaItems.map((item) => [item.id, item]));
     const { trackMap, trackIndexMap, isTrackActiveForMedia } = createTrackVisibilityResolver(project?.timelineTracks);

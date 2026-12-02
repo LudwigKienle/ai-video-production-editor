@@ -437,6 +437,7 @@ export function createCompositor() {
             const track = trackMap.get(clip.trackId);
             const media = env.media.get(clip.mediaId);
             if (!media || !isTrackActiveForMedia(track, media.type)) continue;
+            if (clip.disabled === true) continue; // disabled clip (D): the track below shows through
             if (playhead >= clip.start && playhead < clip.end) {
                 activeClips.push(clip);
             }

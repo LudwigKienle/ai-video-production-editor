@@ -75,3 +75,9 @@ test('render list, summary and stable stringify', () => {
     assert.equal(summary.renderedPercent, 100);
     assert.equal(stableStringify({ b: 1, a: [1, { d: 2, c: undefined }] }), '{"a":[1,{"d":2}],"b":1}');
 });
+
+test('disabled clips are skipped, the track below shows through', () => {
+    const clips = [clip('c1', 'v1', 'm1', 0, 10), clip('t1', 'v2', 'm2', 2, 4, { disabled: true })];
+    const segments = computeRenderSegments(clips, tracks, media, opts);
+    assert.deepEqual(segments.map((s) => [s.start, s.end, s.layerCount]), [[0, 5, 1], [5, 10, 1]]);
+});
