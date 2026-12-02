@@ -96,3 +96,6 @@ export const isPaintTool = (tool: ToolId) => PAINT_TOOLS.includes(tool);
 export const isSelectionTool = (tool: ToolId) => SELECTION_TOOLS.includes(tool);
 /** Tools that write pixels into the active raster layer. */
 export const writesPixels = (tool: ToolId) => ['brush', 'eraser', 'clone-stamp', 'dodge', 'burn', 'gradient'].includes(tool);
+
+/** Clone stamp "Aufnehmen": which pixels it copies from. */
+export type CloneSample = 'all' | 'below' | 'current';

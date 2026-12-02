@@ -10,6 +10,7 @@ import { TOOL_ICONS } from './ToolsPanel.tsx';
 import { CROP_RATIOS, SELECTION_MODES } from './selection.ts';
 import type { SelectionMode } from './selection.ts';
 import type { BrushSettings } from './brush.ts';
+import type { CloneSample } from './tools.ts';
 import { TextControls } from './PropertiesPanel.tsx';
 import type { TextLayer } from './layers.ts';
 
@@ -20,6 +21,10 @@ type Props = {
   hasDoc: boolean;
   brush: BrushSettings;
   onBrush: (patch: Partial<BrushSettings>) => void;
+  cloneSample: CloneSample;
+  onCloneSample: (v: CloneSample) => void;
+  cloneAligned: boolean;
+  onCloneAligned: (v: boolean) => void;
   selectionMode: SelectionMode;
   onSelectionMode: (mode: SelectionMode) => void;
   feather: number;
@@ -120,6 +125,19 @@ const OptionsBar: React.FC<Props> = (p) => {
       {t === 'clone-stamp' && (
         <>
           <BrushOptions brush={p.brush} onBrush={p.onBrush} />
+          <span className="psx-options__sep" />
+          <label className="psx-options__group" title="Ausgerichtet: der Abstand Quelle→Ziel bleibt über mehrere Striche gleich">
+            <input type="checkbox" checked={p.cloneAligned} onChange={(e) => p.onCloneAligned(e.target.checked)} data-automation-id="photo.options.clone-aligned" />
+            <span>Ausger.</span>
+          </label>
+          <label className="psx-options__group">
+            <span>Aufnehmen:</span>
+            <select className="psx-select" value={p.cloneSample} onChange={(e) => p.onCloneSample(e.target.value as CloneSample)} data-automation-id="photo.options.clone-sample">
+              <option value="all">Alle Ebenen</option>
+              <option value="below">Aktuelle u. darunter</option>
+              <option value="current">Aktuelle Ebene</option>
+            </select>
+          </label>
           <span className="psx-hint">Alt+Klick: Quelle festlegen</span>
         </>
       )}

@@ -49,7 +49,7 @@ import type { DocAction, Layer, PhotoDoc, RasterLayer, TextLayer } from './photo
 import { canRedo, canUndo, commit, createHistory, currentState, dropOldest, jumpTo, redo, replaceCurrent, undo } from './photo-pro/history.ts';
 import type { History } from './photo-pro/history.ts';
 import { TOOL_INFO, groupOfTool, isPaintTool, isSelectionTool, toolForShortcut } from './photo-pro/tools.ts';
-import type { ToolId } from './photo-pro/tools.ts';
+import type { CloneSample, ToolId } from './photo-pro/tools.ts';
 import {
   centerView, clampZoom, docToScreen, fitView, formatDocSize, formatZoom, parseZoom, proxyScale, screenToDoc,
   stepZoom, wheelZoomFactor, zoomAt,
@@ -171,6 +171,9 @@ type PaintStroke = {
   last: Point;
   carry: number;
   cloneOffset: Point | null;
+  /** Clone stamp: pixels to copy from and where they sit in document space. */
+  sample?: HTMLCanvasElement;
+  sampleOffset?: Point;
   bounds: Rect | null;
 };
 
@@ -283,6 +286,14 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
   const pointerRef = useRef<Point | null>(null);
   const pinnedRef = useRef(new Set<string>());
   const cloneSourceRef = useRef<Point | null>(null);
+  /** Aligned clone stamp: the source→target offset of the first stroke, kept for the following ones. */
+  const cloneAlignedOffsetRef = useRef<Point | null>(null);
+  const [cloneSample, setCloneSample] = useState<CloneSample>('all');
+  const cloneSampleRef = useRef<CloneSample>('all');
+  cloneSampleRef.current = cloneSample;
+  const [cloneAligned, setCloneAligned] = useState(true);
+  const cloneAlignedRef = useRef(true);
+  cloneAlignedRef.current = cloneAligned;
   /** Brush colour for agent strokes (MCP photo_paint) without touching the user's foreground colour. */
   const paintColorRef = useRef<string | null>(null);
   const lastPaintRef = useRef<Point | null>(null);
@@ -711,7 +722,8 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     }
     // Clone source marker
     if (toolRef.current === 'clone-stamp' && cloneSourceRef.current) {
-      const s = toS(cloneSourceRef.current);
+      const off = strokeRef.current?.cloneOffset;
+      const s = off ? toS({ x: strokeRef.current!.last.x - off.x, y: strokeRef.current!.last.y - off.y }) : toS(cloneSourceRef.current);
       ctx.save();
       ctx.strokeStyle = '#fff';
       ctx.beginPath(); ctx.moveTo(s.x - 6, s.y); ctx.lineTo(s.x + 6, s.y); ctx.moveTo(s.x, s.y - 6); ctx.lineTo(s.x, s.y + 6); ctx.stroke();
@@ -1531,10 +1543,12 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
     b.save();
     b.globalAlpha = st.flow;
     for (const q of local) {
-      if (st.cloneOffset && st.base) {
+      if (st.cloneOffset && st.sample) {
+        const so = st.sampleOffset ?? { x: 0, y: 0 };
         const tmp = makeCanvas(d, d);
         const t = ctx2d(tmp);
-        t.drawImage(st.base, q.x - st.cloneOffset.x - r, q.y - st.cloneOffset.y - r, d, d, 0, 0, d, d);
+        // q is layer-local; source = document point minus the clone offset, in sample space.
+        t.drawImage(st.sample, q.x + st.offset.x - st.cloneOffset.x - so.x - r, q.y + st.offset.y - st.cloneOffset.y - so.y - r, d, d, 0, 0, d, d);
         t.globalCompositeOperation = 'destination-in';
         t.drawImage(st.dab, 0, 0);
         b.drawImage(tmp, q.x - r, q.y - r);
@@ -1572,9 +1586,12 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
       if (!layer) return false;
       let cloneOffset: Point | null = null;
       if (t === 'clone-stamp') {
-        if (e.altKey) { cloneSourceRef.current = p; say('Kopierquelle festgelegt.'); schedule({ overlay: true }); return false; }
+        if (e.altKey) { cloneSourceRef.current = p; cloneAlignedOffsetRef.current = null; say('Kopierquelle festgelegt.'); schedule({ overlay: true }); return false; }
         if (!cloneSourceRef.current) { say('Alt+Klick legt die Kopierquelle fest.'); return false; }
-        cloneOffset = { x: p.x - cloneSourceRef.current.x, y: p.y - cloneSourceRef.current.y };
+        cloneOffset = cloneAlignedRef.current && cloneAlignedOffsetRef.current
+          ? cloneAlignedOffsetRef.current
+          : { x: p.x - cloneSourceRef.current.x, y: p.y - cloneSourceRef.current.y };
+        cloneAlignedOffsetRef.current = cloneOffset;
       }
       const base = store.get(layer.pixelKey);
       const { key, canvas } = store.copy(layer.pixelKey);
@@ -1585,6 +1602,20 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         size: b.size, flow: t === 'dodge' || t === 'burn' ? 1 : b.flow, opacity: t === 'dodge' || t === 'burn' ? b.opacity * 0.6 : b.opacity,
         clip: store.get(d.selection?.pixelKey), last: p, carry: 0, cloneOffset, bounds: null,
       };
+      if (t === 'clone-stamp') {
+        // Sample like Photoshop's "Aufnehmen": the active layer alone is often a
+        // transparent fill/retouch layer, so default to everything visible.
+        const mode = cloneSampleRef.current;
+        if (mode === 'current') {
+          st.sample = base;
+          st.sampleOffset = { x: layer.x, y: layer.y };
+        } else {
+          const idx = d.layers.findIndex((l) => l.id === layer.id);
+          const layers = mode === 'below' ? d.layers.slice(0, idx + 1) : d.layers;
+          st.sample = compositeDoc(makeCanvas(d.width, d.height), d, exportEnv, 1, { layers });
+          st.sampleOffset = { x: 0, y: 0 };
+        }
+      }
     }
     pinnedRef.current.add(st.key);
     strokeRef.current = st;
@@ -2425,6 +2456,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         const src = Array.isArray(args.source) ? { x: Number(args.source[0]), y: Number(args.source[1]) } : null;
         if (!src || !Number.isFinite(src.x) || !Number.isFinite(src.y)) throw new Error('clone-stamp braucht source: [x, y].');
         cloneSourceRef.current = toDoc(src);
+        cloneAlignedOffsetRef.current = null;
       }
       setTool(toolId);
       toolRef.current = toolId;
@@ -2821,6 +2853,10 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, se
         hasDoc={hasDoc}
         brush={brush}
         onBrush={setBrush}
+        cloneSample={cloneSample}
+        onCloneSample={setCloneSample}
+        cloneAligned={cloneAligned}
+        onCloneAligned={setCloneAligned}
         selectionMode={selectionMode}
         onSelectionMode={setSelectionMode}
         feather={feather}
