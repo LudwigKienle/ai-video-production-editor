@@ -179,7 +179,7 @@ registerStudioToolModule({
             },
             handler: async (args, ctx) => {
                 const snapshot = await monitorSnapshot(ctx);
-                const range = readRange({ range: 'all', ...args }, snapshot);
+                const range = readRange(args.range === undefined && args.start === undefined && args.end === undefined ? { range: 'all' } : args, snapshot);
                 return { ...cacheStatus(snapshot, range, args.sections !== false), renderJob: renderProgressStore.get() };
             },
         },
@@ -297,19 +297,19 @@ registerStudioToolModule({
                 await sleep(150);
                 ctx.actions.setPlayhead(start);
                 await sleep(400); // let the monitor seek and decode the first frame
-                await invokeLiveCommand(EDIT_LIVE.shuttle, { rate: 1 }, openEdit(ctx));
-                await sleep(600);
-                if (!meterStore.get()?.playing) {
-                    // Transport and shuttle got out of step: toggle once more.
-                    await invokeLiveCommand(EDIT_LIVE.shuttle, { rate: 0 }, openEdit(ctx));
-                    await sleep(150);
+                let meter: ReturnType<typeof meterStore.get> = null;
+                try {
                     await invokeLiveCommand(EDIT_LIVE.shuttle, { rate: 1 }, openEdit(ctx));
+                    // The transport can take a moment to start (first decode); wait for real frames.
+                    const startedBy = Date.now() + 5000;
+                    while (Date.now() < startedBy && !((meterStore.get()?.playing ?? false) && (meterStore.get()?.shownFrames ?? 0) > 0)) await sleep(100);
+                    if (!meterStore.get()?.playing) throw new Error('Playback did not start within 5 s.');
+                    await sleep(seconds * 1000);
+                    meter = meterStore.get();
+                } finally {
+                    await invokeLiveCommand(EDIT_LIVE.shuttle, { rate: 0 }, openEdit(ctx)).catch(() => undefined);
+                    await sleep(150);
                 }
-                await sleep(Math.max(0, seconds * 1000 - 600));
-                const meter = meterStore.get();
-                if (!meter?.playing) throw new Error('Playback did not start (is another job holding the transport?).');
-                await invokeLiveCommand(EDIT_LIVE.shuttle, { rate: 0 }, openEdit(ctx));
-                await sleep(150);
                 return {
                     range: { start, end: start + seconds },
                     meter,

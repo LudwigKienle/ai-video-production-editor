@@ -51,6 +51,9 @@ test('playback tools: settings, render bar status and media overview', async () 
         const sections = status.sections as Array<{ start: number; status: string }>;
         assert.equal(sections.find((s) => s.start === layered.start)!.status, 'rendered');
         assert.ok((status.summary as { renderedSeconds: number }).renderedSeconds > 0);
+        const ranged = await mcp.call('playback_render_cache_status', { start: 0, end: 1 });
+        assert.ok((ranged.sections as unknown[]).length < sections.length || sections.length === 1);
+        assert.ok((ranged.sections as Array<{ start: number }>).every((s) => s.start < 1));
         const noInOut = await mcp.call('playback_render_cache_status', { range: 'in_out' });
         assert.equal(noInOut.ok, false);
         assert.match(JSON.stringify(noInOut), /In\/Out/);
