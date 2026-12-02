@@ -10,7 +10,7 @@
 import type { MediaItem } from '../../types';
 import type { Composition } from '../fusion-shared/compModel';
 import { compIsAnimated, frameToTime, timeToFrame, type CompRange } from '../fusion-shared/compModelExt';
-import { renderComposition } from '../fusion-shared/renderComp';
+import { renderCompositionSettled } from '../fusion-shared/renderComp';
 import { createExportMedia } from './mediaResolver';
 
 export type RenderProgress = { frame: number; frameCount: number; note: string };
@@ -52,7 +52,7 @@ export async function renderCompToMedia(
     if (!animated || !bridge || !folderPath) {
       const t = animated ? options.time : options.range.start <= options.time && options.time <= options.range.end ? options.time : options.range.start;
       await media.prepare(t);
-      const canvas = renderComposition(comp, t, media.resolve, { width, height });
+      const canvas = await renderCompositionSettled(comp, t, media.resolve, { width, height });
       options.onProgress?.({ frame: 1, frameCount: 1, note: 'Standbild' });
       if (bridge && folderPath) {
         const saved = await bridge.bakeImage({ folderPath, name: resultId(comp), bytes: await canvasToPngBytes(canvas) });
@@ -73,7 +73,7 @@ export async function renderCompToMedia(
         if (options.signal?.aborted) throw new DOMException('Render abgebrochen', 'AbortError');
         const t = frameToTime(comp, first + index);
         await media.prepare(t);
-        const canvas = renderComposition(comp, t, media.resolve, { width, height });
+        const canvas = await renderCompositionSettled(comp, t, media.resolve, { width, height });
         const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
         const sent = await bridge.bakeVideoFrame({ sessionId, pixels: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength) });
         if (!sent.ok) throw new Error(sent.error || 'Frame-Upload fehlgeschlagen');

@@ -15,6 +15,7 @@ import { selectableFx } from '../fusion-shared/compFx';
 import { createFxInstance, getFxDefinition, resolveParams } from '../../fx/registry';
 import type { FxInstance, FxParamDef } from '../../fx/types';
 import { blendToNukeOp, nukeOpToBlend, NUKE_OPERATIONS } from '../fusion-nuke/nukeModel';
+import { DepthStatusPanel, Node3dHint } from './Depth3dStatus';
 
 export type ParamEditorProps = {
   comp: Composition;
@@ -313,7 +314,11 @@ const ParamEditor: React.FC<ParamEditorProps> = ({ comp, node, time, mediaItems,
       <label key={key} className="pe-row" data-automation-id={rowId}>
         <span className="pe-key pe-key--off" />
         <span className="pe-label">{control.label}</span>
-        <select className="pe-select" value={String(values[key] ?? '')} onChange={(event) => onNodeChange(setParamAtTime(node, key, time, event.target.value))}>
+        <select
+          className="pe-select"
+          value={String(values[key] ?? '')}
+          onChange={(event) => onNodeChange(setParamAtTime(node, key, time, typeof values[key] === 'number' ? Number(event.target.value) : event.target.value))}
+        >
           {control.options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
@@ -359,6 +364,8 @@ const ParamEditor: React.FC<ParamEditorProps> = ({ comp, node, time, mediaItems,
         </div>
       )}
       {cls === 'dot' && <p className="pe-hint">Dot – Leitungspunkt ohne Parameter.</p>}
+      {node.type === 'depth' && <DepthStatusPanel comp={comp} node={node} time={time} automationId={id} />}
+      <Node3dHint node={node} />
       {node.type === 'output' && <CompSettings comp={comp} onCompChange={onCompChange} automationId={id} />}
     </div>
   );

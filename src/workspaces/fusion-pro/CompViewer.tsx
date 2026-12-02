@@ -8,6 +8,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Composition } from '../fusion-shared/compModel';
 import { getNode } from '../fusion-shared/compModel';
 import { renderComposition, type MediaResolver } from '../fusion-shared/renderComp';
+import { onCompInvalidate } from '../fusion-shared/compAsync';
 
 export type ViewerChannel = 'rgb' | 'r' | 'g' | 'b' | 'a';
 
@@ -54,6 +55,9 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [error, setError] = useState<string | null>(null);
   const [display, setDisplay] = useState({ width: 0, height: 0 });
+  // Async node results (depth estimation, fonts) ask for a re-render when they land.
+  const [revision, setRevision] = useState(0);
+  useEffect(() => onCompInvalidate(() => setRevision((value) => value + 1)), []);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -127,7 +131,7 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
       cancelled = true;
       window.cancelAnimationFrame(frame);
     };
-  }, [comp, node, time, resolveMedia, channel, checker, wipe, wipeNode, box]);
+  }, [comp, node, time, resolveMedia, channel, checker, wipe, wipeNode, box, revision]);
 
   const startWipeDrag = (event: React.PointerEvent) => {
     if (!wipe?.onPosition) return;

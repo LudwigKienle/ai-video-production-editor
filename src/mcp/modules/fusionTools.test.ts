@@ -26,6 +26,8 @@ const TOOLS = [
   'nuke_viewer_set',
   'fusion_render_frame',
   'fusion_render_to_media',
+  'fusion_3d_title',
+  'fusion_depth_estimate',
 ];
 
 test('fusion tools are published with schemas', async () => {
@@ -134,5 +136,35 @@ test('with the page mounted the live store is used; render and viewer tools call
   } finally {
     mcp.dispose();
     dispose();
+  }
+});
+
+test('3D compositing: title rig and 3D nodes via fusion_node_add', async () => {
+  const { ctx, state } = createTestContext({ mediaItems: [media], timelineClips: [clip] });
+  const mcp = await createMcpHarness(ctx);
+  try {
+    await mcp.call('fusion_comp_create', { clipId: 'c1', name: 'Titel 3D', width: 2048, height: 858 });
+    const rig = await mcp.call('fusion_3d_title', { text: 'WER KLOPFT DA?', fontFile: '/Users/x/Library/Fonts/Metropolis 1920.otf', textParams: { extrude: 0.2 }, rendererParams: { depthNear: 4, softness: 0.5 }, cameraParams: { fov: 24 } });
+    const nodes = rig.nodes as Record<string, { id: string; type: string; params: Record<string, unknown>; inputs: Record<string, string | null> } | null>;
+    assert.equal(nodes.renderer!.type, 'render3d');
+    assert.equal(nodes.text!.params.text, 'WER KLOPFT DA?');
+    assert.equal(nodes.text!.params.extrude, 0.2);
+    assert.equal(nodes.camera!.params.fov, 24);
+    assert.equal(nodes.renderer!.params.depthNear, 4);
+    assert.equal(nodes.renderer!.inputs.obj1, nodes.text!.id);
+    assert.equal(nodes.renderer!.inputs.depth, nodes.depth!.id);
+
+    // Second object through the generic tool: wires itself to obj2.
+    const card = await mcp.call('fusion_node_add', { tool: 'ImagePlane3D', afterNodeId: 'MediaIn1', params: { pz: -3 } });
+    const store = state.extras[COMPOSITIONS_EXTRA] as CompStore;
+    const comp = store.comps[0];
+    const renderer = comp.nodes.find((node) => node.type === 'render3d')!;
+    assert.equal(renderer.inputs.obj2, (card.node as { id: string }).id);
+
+    // Keyframe a 3D param like any other.
+    const key = await mcp.call('fusion_node_set_keyframe', { nodeId: nodes.text!.id, param: 'ry', time: 1, value: 30, easing: 'ease-in-out' });
+    assert.equal((key.keyframes as unknown[]).length, 1);
+  } finally {
+    mcp.dispose();
   }
 });

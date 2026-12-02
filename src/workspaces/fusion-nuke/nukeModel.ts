@@ -7,8 +7,9 @@
  */
 import type { CompBlendMode, CompNode } from '../fusion-shared/compModel.ts';
 import { nodeClassOf, type CompNodeClass } from '../fusion-shared/nodeClass.ts';
+import { NODE_PORTS } from '../fusion-shared/compModel.ts';
 
-export type NukeInputLabel = 'A' | 'B' | 'mask' | '';
+export type NukeInputLabel = 'A' | 'B' | 'mask' | '' | (string & {});
 
 export const NUKE_MERGE_PORTS: Record<'A' | 'B' | 'mask', string> = { A: 'fg', B: 'bg', mask: 'mask' };
 
@@ -25,7 +26,8 @@ export function nukeLabelForPort(node: CompNode, port: string): NukeInputLabel {
 /** Input pipes in Nuke order (B first = main input). */
 export function nukeInputs(node: CompNode): { port: string; label: NukeInputLabel }[] {
   if (node.type === 'merge') return [{ port: 'bg', label: 'B' }, { port: 'fg', label: 'A' }, { port: 'mask', label: 'mask' }];
-  if (node.type === 'media' || node.type === 'solid' || node.type === 'text') return [];
+  if (node.type === 'media' || node.type === 'solid' || node.type === 'text' || node.type === 'text3d' || node.type === 'camera3d') return [];
+  if (node.type === 'render3d') return NODE_PORTS.render3d.map((port) => ({ port, label: port as NukeInputLabel }));
   return [{ port: 'input', label: '' }];
 }
 
@@ -41,6 +43,11 @@ export const NUKE_CLASS_NAME: Record<CompNodeClass, string> = {
   blur: 'Blur',
   dot: 'Dot',
   fx: 'OFX',
+  text3d: 'Text3D',
+  card3d: 'Card',
+  camera3d: 'Camera',
+  depth: 'DepthGenerator',
+  render3d: 'ScanlineRender',
 };
 
 export function nukeClassName(node: CompNode): string {
@@ -62,6 +69,11 @@ export const NUKE_CLASS_COLOR: Record<CompNodeClass, string> = {
   blur: '#c97c4f',
   dot: '#8a8a8a',
   fx: '#b8a24c',
+  text3d: '#c25a5a',
+  card3d: '#c27a5a',
+  camera3d: '#b85c8f',
+  depth: '#5aa0a8',
+  render3d: '#8c5ac2',
 };
 
 export const nukeColor = (node: CompNode) => NUKE_CLASS_COLOR[nodeClassOf(node)];

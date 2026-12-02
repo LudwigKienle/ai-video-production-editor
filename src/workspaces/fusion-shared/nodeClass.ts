@@ -7,7 +7,23 @@
  */
 import type { CompNode } from './compModel.ts';
 
-export type CompNodeClass = 'media' | 'solid' | 'text' | 'transform' | 'merge' | 'mask' | 'output' | 'grade' | 'blur' | 'dot' | 'fx';
+export type CompNodeClass =
+  | 'media'
+  | 'solid'
+  | 'text'
+  | 'transform'
+  | 'merge'
+  | 'mask'
+  | 'output'
+  | 'grade'
+  | 'blur'
+  | 'dot'
+  | 'fx'
+  | 'text3d'
+  | 'card3d'
+  | 'camera3d'
+  | 'depth'
+  | 'render3d';
 
 /** Colour page primary grade (registered by the Color package). */
 export const GRADE_FX_ID = 'avpe.primary-grade';

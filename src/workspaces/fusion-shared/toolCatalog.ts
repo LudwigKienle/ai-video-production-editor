@@ -51,6 +51,11 @@ export const FUSION_TOOLS: ToolDef[] = [
   tool({ id: 'FX', label: 'GPU-Effekt', short: 'FX', nameBase: 'FX', type: 'fx', cls: 'fx', keywords: ['effekt', 'effect', 'plugin', 'ofx', 'Buckswood Post Plugins', 'lens', 'film'], description: 'Beliebiger GPU-Effekt', fx: 'any' }),
   tool({ id: 'MediaIn', label: 'MediaIn', short: 'MI', nameBase: 'MediaIn', type: 'media', cls: 'media', keywords: ['loader', 'read', 'clip', 'medien', 'bild', 'video'], description: 'Medien aus dem Projekt' }),
   tool({ id: 'MediaOut', label: 'MediaOut', short: 'MO', nameBase: 'MediaOut', type: 'output', cls: 'output', keywords: ['saver', 'output', 'ausgabe', 'write'], description: 'Ausgabe der Komposition' }),
+  tool({ id: 'Text3D', label: 'Text 3D', short: '3Txt', nameBase: 'Text3D', type: 'text3d', cls: 'text3d', keywords: ['3d', 'titel', 'title', 'extrude', 'schrift', 'text3d'], description: 'Extrudierter 3D-Text' }),
+  tool({ id: 'ImagePlane3D', label: 'Image Plane 3D', short: '3Im', nameBase: 'ImagePlane3D', type: 'card3d', cls: 'card3d', keywords: ['3d', 'card', 'ebene', 'layer', 'bildebene', 'plane'], description: 'Bild als Ebene im 3D-Raum' }),
+  tool({ id: 'Camera3D', label: 'Camera 3D', short: '3Cm', nameBase: 'Camera3D', type: 'camera3d', cls: 'camera3d', keywords: ['3d', 'kamera', 'camera', 'perspektive'], description: '3D-Kamera' }),
+  tool({ id: 'DepthMap', label: 'Depth Map', short: 'Dep', nameBase: 'DepthMap', type: 'depth', cls: 'depth', keywords: ['depth', 'tiefe', 'z', 'depth anything', 'zdepth', 'tiefenkarte'], description: 'Tiefenschätzung der Plate (lokal)' }),
+  tool({ id: 'Renderer3D', label: 'Renderer 3D', short: '3Rn', nameBase: 'Renderer3D', type: 'render3d', cls: 'render3d', keywords: ['3d', 'render', 'merge3d', 'scene', 'szene', 'okklusion'], description: '3D-Szene über der Plate rendern' }),
 ];
 
 /** Nuke-view node classes (Nuke vocabulary; Grade = colour page primary grade). */
@@ -67,6 +72,11 @@ export const NUKE_TOOLS: ToolDef[] = [
   tool({ id: 'OFX', label: 'GPU-Effekt', short: 'FX', nameBase: 'Effect', type: 'fx', cls: 'fx', keywords: ['ofx', 'plugin', 'effect', 'effekt', 'Buckswood Post Plugins', 'lens', 'film'], description: 'Beliebiger GPU-Effekt', fx: 'any' }),
   tool({ id: 'Dot', label: 'Dot', short: '.', nameBase: 'Dot', type: 'fx', cls: 'dot', keywords: ['route', 'elbow', 'punkt', 'umleiten'], description: 'Leitungspunkt', params: { [CLASS_PARAM]: 'dot' } }),
   tool({ id: 'Write', label: 'Write', short: 'W', nameBase: 'Write', type: 'output', cls: 'output', keywords: ['output', 'saver', 'mediaout', 'render', 'ausgabe'], description: 'Ausgabe der Komposition' }),
+  tool({ id: 'Text3DNuke', label: 'Text3D', short: 'T3', nameBase: 'Text3D', type: 'text3d', cls: 'text3d', keywords: ['3d', 'titel', 'title', 'extrude', 'schrift'], description: 'Extrudierter 3D-Text' }),
+  tool({ id: 'Card', label: 'Card', short: 'Card', nameBase: 'Card', type: 'card3d', cls: 'card3d', keywords: ['3d', 'card', 'ebene', 'plane'], description: 'Bild als Karte im 3D-Raum' }),
+  tool({ id: 'Camera', label: 'Camera', short: 'Cam', nameBase: 'Camera', type: 'camera3d', cls: 'camera3d', keywords: ['3d', 'kamera', 'camera'], description: '3D-Kamera' }),
+  tool({ id: 'DepthGenerator', label: 'DepthGenerator', short: 'DG', nameBase: 'DepthGenerator', type: 'depth', cls: 'depth', keywords: ['depth', 'tiefe', 'z', 'depth anything'], description: 'Tiefenschätzung der Plate (lokal)' }),
+  tool({ id: 'ScanlineRender', label: 'ScanlineRender', short: 'SR', nameBase: 'ScanlineRender', type: 'render3d', cls: 'render3d', keywords: ['3d', 'render', 'scene', 'szene'], description: '3D-Szene über der Plate rendern' }),
 ];
 
 /** Builds the node for a tool. Output tools return null (one output per comp). */

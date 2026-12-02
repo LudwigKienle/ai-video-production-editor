@@ -9,6 +9,7 @@ import type { Composition } from '../fusion-shared/compModel.ts';
 import { getNode, paramsAt } from '../fusion-shared/compModel.ts';
 import type { MediaResolver } from '../fusion-shared/renderComp.ts';
 import { renderComposition } from '../fusion-shared/renderComp.ts';
+import { onCompInvalidate } from '../fusion-shared/compAsync.ts';
 import type { AeLayer, AeUiState, MaskRect } from './aeOps.ts';
 import { ensureTransform, formatTimecode, layerCorners, P_OFFSET, panBehind, prepareForRender, propValueAt, setPropValue, wrapResolver } from './aeOps.ts';
 
@@ -104,6 +105,9 @@ export default function AeViewer(props: Props) {
   useEffect(() => {
     registerZoom?.((dir) => setUi({ viewerZoom: stepZoom(scale, dir) }));
   }, [registerZoom, setUi, scale]);
+
+  // Async node results (depth, fonts) of the 3D nodes request a re-render.
+  useEffect(() => onCompInvalidate(() => setTick((v) => v + 1)), []);
 
   // Follow-up renders catch footage that finishes loading/seeking asynchronously.
   useEffect(() => {

@@ -15,7 +15,21 @@ export type CompParamValue = number | string | boolean;
 export type CompEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'hold';
 export type CompKeyframe = { time: number; value: number; easing?: CompEasing };
 
-export type CompNodeType = 'media' | 'solid' | 'text' | 'transform' | 'merge' | 'fx' | 'mask' | 'output';
+export type CompNodeType =
+  | 'media'
+  | 'solid'
+  | 'text'
+  | 'transform'
+  | 'merge'
+  | 'fx'
+  | 'mask'
+  | 'output'
+  // 3D compositing (scene3d.ts / render3d.ts): objects and a camera feed a Renderer3D.
+  | 'text3d'
+  | 'card3d'
+  | 'camera3d'
+  | 'depth'
+  | 'render3d';
 
 export type CompBlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'soft-light' | 'add' | 'lighten' | 'darken' | 'difference';
 
@@ -64,6 +78,11 @@ export const NODE_PORTS: Record<CompNodeType, string[]> = {
   fx: ['input'],
   mask: ['input'],
   output: ['input'],
+  text3d: [],
+  card3d: ['input'],
+  camera3d: [],
+  depth: ['input'],
+  render3d: ['bg', 'depth', 'camera', 'obj1', 'obj2', 'obj3', 'obj4'],
 };
 
 /** Default params per node type (layer transform lives on the layer's merge/transform). */
@@ -76,6 +95,51 @@ export const NODE_DEFAULTS: Record<CompNodeType, Record<string, CompParamValue>>
   fx: {},
   mask: { shape: 'ellipse', cx: 0.5, cy: 0.5, w: 0.5, h: 0.5, feather: 0.05, invert: false },
   output: {},
+  // 3D: scene units (≈ metres), angles in degrees, camera looks down −Z.
+  text3d: {
+    text: 'Text',
+    font: 'helvetiker_bold',
+    fontFile: '',
+    size: 0.8,
+    extrude: 0.12,
+    bevel: 0.015,
+    bevelSegments: 3,
+    curveSegments: 8,
+    letterSpacing: 0,
+    color: '#f2efe8',
+    metalness: 0.1,
+    roughness: 0.45,
+    emissive: '#000000',
+    emissiveIntensity: 0,
+    px: 0,
+    py: 0,
+    pz: 0,
+    rx: 0,
+    ry: 0,
+    rz: 0,
+    scale: 1,
+    opacity: 1,
+  },
+  card3d: { width: 4, px: 0, py: 0, pz: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1, unlit: true },
+  camera3d: { px: 0, py: 0, pz: 8, rx: 0, ry: 0, rz: 0, fov: 30, near: 0.05, far: 2000 },
+  depth: { engine: 'depth-anything-v2-small', resolution: 518, mode: 'frame', invert: false, blur: 0 },
+  render3d: {
+    output: 'comp',
+    plateMode: 'screen',
+    occlusion: true,
+    depthEncoding: 'disparity',
+    depthNear: 3,
+    depthFar: 60,
+    softness: 0.25,
+    meshDetail: 256,
+    pointSize: 2,
+    keyIntensity: 2.4,
+    keyAzimuth: 35,
+    keyElevation: 40,
+    keyColor: '#fff4e6',
+    ambient: 0.35,
+    rimIntensity: 0.8,
+  },
 };
 
 let counter = 0;

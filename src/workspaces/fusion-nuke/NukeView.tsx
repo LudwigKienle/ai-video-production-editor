@@ -32,6 +32,7 @@ import {
 } from '../fusion-shared/compModelExt';
 import type { FusionViewProps } from '../fusion-shared/viewProps';
 import { NUKE_TOOLS, buildToolNode, type ToolDef } from '../fusion-shared/toolCatalog';
+import { add3dNode, is3dType } from '../fusion-shared/scene3d';
 import { searchTools } from '../fusion-shared/nodeSearch';
 import { nodeClassOf } from '../fusion-shared/nodeClass';
 import { fxStackFor } from '../fusion-shared/compFx';
@@ -120,7 +121,8 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
       const node = buildToolNode(def, comp, { fxStack: fxStackFor, defaultMediaId: visualMedia[0]?.id ?? null }, flowPosFromNuke(pos));
       if (!node) return;
       let next;
-      if (def.mask) next = attachMask(comp, node, active?.id ?? null);
+      if (is3dType(node.type)) next = add3dNode(comp, node, selected?.id ?? null);
+      else if (def.mask) next = attachMask(comp, node, active?.id ?? null);
       else if (isSourceType(node.type)) next = insertNodeAfter(comp, node, null);
       else if (active?.id === comp.outputNodeId) {
         const upstream = active.inputs.input ?? null;
