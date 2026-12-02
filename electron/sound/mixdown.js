@@ -118,7 +118,7 @@ const mixdownAudio = async (options = {}) => {
     const end = Number(range.end);
     if (!Number.isFinite(end) || end <= start) throw new Error('mixdownAudio: range.end muss nach range.start liegen.');
 
-    const clips = Array.isArray(project.timelineClips) ? project.timelineClips : [];
+    const clips = (Array.isArray(project.timelineClips) ? project.timelineClips : []).filter((clip) => clip && clip.disabled !== true);
     const tracks = Array.isArray(project.timelineTracks) ? project.timelineTracks : [];
     const media = Array.isArray(project.mediaItems) ? project.mediaItems : [];
     const ffmpegPath = options.ffmpegPath || resolveFfmpegPath();

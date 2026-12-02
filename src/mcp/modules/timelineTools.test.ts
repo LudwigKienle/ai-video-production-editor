@@ -20,7 +20,7 @@ const ALL = [
     'timeline_set_playhead', 'timeline_goto_edit_point', 'timeline_ripple_delete', 'timeline_lift', 'timeline_extract',
     'timeline_source_edit', 'timeline_editor_state', 'timeline_set_in_out', 'timeline_set_playback_resolution', 'timeline_shuttle',
     'timeline_linked_selection', 'timeline_track_height', 'timeline_zoom', 'timeline_layout_set', 'timeline_mode_switch',
-    'timeline_list_clips', 'timeline_select_clip',
+    'timeline_list_clips', 'timeline_select_clip', 'timeline_clip_enable',
 ];
 
 test('timeline tools are published with schemas', async () => {
@@ -198,6 +198,31 @@ test('plain number strings are seconds for markers', async () => {
         assert.equal((plain.marker as { time: number }).time, 16, '"16" means 16 seconds, not 16 frames');
         const decimal = await mcp.call('timeline_marker_add', { time: '5.5', name: 'Decimal' });
         assert.equal((decimal.marker as { time: number }).time, 5.5);
+    } finally {
+        mcp.dispose();
+    }
+});
+
+test('timeline_clip_enable toggles, sets and lists the enabled state (linked partners on request)', async () => {
+    const clips = [clip('v', 'v1', 0, 4), { ...clip('a', 'a1', 0, 4), mediaId: 'm-v' }, clip('b', 'v1', 4, 8)];
+    const { ctx, state } = createTestContext({ timelineTracks: tracks, timelineClips: clips, selectedClipId: 'b' });
+    const mcp = await createMcpHarness(ctx);
+    try {
+        const off = await mcp.call('timeline_clip_enable', {});
+        assert.deepEqual([off.clipIds, off.enabled, off.changed], [['b'], false, true]);
+        assert.equal(state.timelineClips.find((c) => c.id === 'b')!.disabled, true);
+        const listed = (await mcp.call('timeline_list_clips')).clips as Array<{ id: string; enabled: boolean }>;
+        assert.deepEqual(listed.map((c) => [c.id, c.enabled]), [['v', true], ['b', false], ['a', true]]);
+
+        const on = await mcp.call('timeline_clip_enable', { clipId: 'b' });
+        assert.equal(on.enabled, true);
+        assert.equal(state.timelineClips.find((c) => c.id === 'b')!.disabled, undefined);
+
+        const linked = await mcp.call('timeline_clip_enable', { clipIds: ['v'], enabled: false, includeLinked: true });
+        assert.deepEqual((linked.clipIds as string[]).sort(), ['a', 'v']);
+        const again = await mcp.call('timeline_clip_enable', { clipIds: ['v'], enabled: false });
+        assert.equal(again.changed, false);
+        assert.equal((await mcp.call('timeline_clip_enable', { clipIds: ['nope'] })).ok, false);
     } finally {
         mcp.dispose();
     }
