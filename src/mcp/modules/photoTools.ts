@@ -253,12 +253,12 @@ export const PHOTO_TOOL_MODULE: StudioToolModule = {
     },
     {
       name: 'photo_selection_describe',
-      description: 'Select with SAM 3 segmentation (fal, spends credits) by description ("the sky", "the man on the left", "all windows"), by click points (points [[x, y, 1 = include | 0 = exclude], …]) and/or a box [x0, y0, x1, y1]. Coordinates are normalized 0..1 unless units is "pixels". Look first with photo_view to place points precisely. combine adds to, subtracts from or intersects the current selection. The selection shows as the purple quick mask.',
+      description: 'Select with SAM 3 segmentation (fal, about $0.005 per call) by description ("the sky", "all windows"), OR by click points (points [[x, y, 1 = include | 0 = exclude], …]) and/or a box [x0, y0, x1, y1]. When points or a box are given the prompt is not sent (SAM 3 would ignore the geometry and take the first match anywhere), and a box limits the result to itself. Coordinates are normalized 0..1 unless units is "pixels". Look first with photo_view to place points precisely. combine adds to, subtracts from or intersects the current selection. The selection shows as the purple quick mask.',
       writes: true,
       parameters: {
         type: 'object',
         properties: {
-          prompt: { type: 'string', description: 'What to select, in a few words (English works best). Optional when points or box are given.' },
+          prompt: { type: 'string', description: 'What to select, in a few words (English works best). Not used when points or box are given.' },
           points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'Click prompts [[x, y, label], …]; label 1 = on the object (default), 0 = not on it.' },
           box: { type: 'array', items: { type: 'number' }, description: 'Bounding box [x0, y0, x1, y1] around the object.' },
           units: { type: 'string', enum: ['normalized', 'pixels'] },

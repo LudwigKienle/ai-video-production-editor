@@ -122,11 +122,15 @@ export const runMaskedInpaint = async (req: MaskedInpaintRequest): Promise<strin
  * object found (white = object, black = background).
  */
 export type SegmentPoint = { x: number; y: number; label: 0 | 1 };
+/** fal price of one fal-ai/sam-3/image request (USD), for UI hints. */
+export const SAM3_COST_PER_REQUEST_USD = 0.005;
+
 export type SegmentBox = { x_min: number; y_min: number; x_max: number; y_max: number };
 
 /**
  * SAM 3 segmentation by text, by clicks (points in image pixels, label 1 = object,
  * 0 = background) and/or by boxes (image pixels). Returns white-on-black mask URLs.
+ * When points or boxes are given the text prompt is dropped (see below).
  */
 export const segmentImage = async (
   image: ImagePayload,
@@ -134,15 +138,18 @@ export const segmentImage = async (
   opts?: { maxMasks?: number },
 ): Promise<string[]> => {
   const model = 'fal-ai/sam-3/image';
-  const prompt = query.prompt?.trim();
-  if (!prompt && !query.points?.length && !query.boxes?.length) throw new Error('SAM 3 needs a prompt, points or a box.');
+  const geometry = Boolean(query.points?.length || query.boxes?.length);
+  // SAM 3 on fal ignores points/boxes when a text prompt comes along and returns the
+  // first match anywhere in the image. Clicks and boxes are the precise intent: they win.
+  const prompt = geometry ? undefined : query.prompt?.trim();
+  if (!prompt && !geometry) throw new Error('SAM 3 needs a prompt, points or a box.');
   const output = await runFalQueue(model, {
     image_url: toDataUri(image),
     ...(prompt ? { prompt } : {}),
     ...(query.points?.length ? { point_prompts: query.points.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y), label: p.label })) } : {}),
     ...(query.boxes?.length ? { box_prompts: query.boxes.map((b) => ({ x_min: Math.round(b.x_min), y_min: Math.round(b.y_min), x_max: Math.round(b.x_max), y_max: Math.round(b.y_max) })) } : {}),
     apply_mask: false,
-    return_multiple_masks: Boolean(prompt) && !query.points?.length && !query.boxes?.length,
+    return_multiple_masks: Boolean(prompt),
     max_masks: Math.max(1, Math.min(10, opts?.maxMasks ?? 6)),
     output_format: 'png',
   });
