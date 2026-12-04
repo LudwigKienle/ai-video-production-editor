@@ -7630,6 +7630,7 @@ function App() {
                 switch (key) {
                     case 'markers': setSequenceMarkers(normalizeMarkers(value)); break;
                     case 'storyBible': setStoryBible(value as StoryBible); break;
+                    case 'shotPrompts': setShotPrompts(value as ShotPrompt[]); break;
                     case 'reviewData': setReviewData(value as ReviewData); break;
                     case 'namingTemplates': setNamingTemplates(value as NamingTemplate[]); break;
                     case 'sceneMap': setSceneMapState(value as SceneMapState | null); break;
