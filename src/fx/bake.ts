@@ -41,27 +41,75 @@ const loadImage = (url: string) =>
     img.src = url;
   });
 
-const loadVideo = (url: string) =>
+const VIDEO_LOAD_TIMEOUT_MS = 30000;
+
+/**
+ * Resolves once the first frame is decodable. Rejects on error, on timeout
+ * (a stalled media request used to hang the export forever) or on abort.
+ */
+const loadVideo = (url: string, signal?: AbortSignal) =>
   new Promise<HTMLVideoElement>((resolve, reject) => {
     const video = document.createElement('video');
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+      video.onloadeddata = null;
+      video.oncanplay = null;
+      video.onerror = null;
+      if (error) {
+        video.removeAttribute('src');
+        video.load();
+        reject(error);
+      } else resolve(video);
+    };
+    const onAbort = () => finish(new DOMException('Export canceled', 'AbortError') as unknown as Error);
+    const timeout = window.setTimeout(
+      () => finish(new Error(`Video did not load within ${VIDEO_LOAD_TIMEOUT_MS / 1000}s: ${url}`)),
+      VIDEO_LOAD_TIMEOUT_MS,
+    );
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
     video.crossOrigin = 'anonymous';
     video.muted = true;
     video.preload = 'auto';
     video.playsInline = true;
-    video.onloadeddata = () => resolve(video);
-    video.onerror = () => reject(new Error(`Could not load video ${url}`));
+    video.onloadeddata = () => finish();
+    video.oncanplay = () => finish();
+    video.onerror = () => finish(new Error(`Could not load video ${url}`));
     video.src = url;
+    video.load();
   });
+
+/**
+ * requestVideoFrameCallback never fires for a paused video that is not in
+ * the DOM in some Chromium builds, so it only shortens the wait: after
+ * `seeked` the frame is resolved by rVFC or by a short fallback, whichever
+ * comes first. The seek itself still times out.
+ */
+const RVFC_FALLBACK_MS = 120;
 
 const seek = (video: HTMLVideoElement, time: number) =>
   new Promise<void>((resolve, reject) => {
     const timeout = window.setTimeout(() => reject(new Error(`Seek to ${time.toFixed(3)}s timed out`)), 15000);
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      resolve();
+    };
     const done = () => {
       window.clearTimeout(timeout);
-      // requestVideoFrameCallback guarantees the decoded frame is presentable.
       const rvfc = (video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
-      if (rvfc) rvfc.call(video, () => resolve());
-      else resolve();
+      if (rvfc) {
+        rvfc.call(video, finish);
+        window.setTimeout(finish, RVFC_FALLBACK_MS);
+      } else finish();
     };
     if (Math.abs(video.currentTime - time) < 1e-4 && video.readyState >= 2) {
       done();
@@ -129,6 +177,7 @@ export async function bakeFxForExport(
 
   try {
     for (let clipIndex = 0; clipIndex < targets.length; clipIndex += 1) {
+      if (options.signal?.aborted) throw new DOMException('Export canceled', 'AbortError');
       const clip = targets[clipIndex];
       const media = mediaById.get(clip.mediaId);
       if (!media || media.type === 'audio') continue;
@@ -267,7 +316,7 @@ export async function bakeFxForExport(
         continue;
       }
 
-      const video = await loadVideo(media.url);
+      const video = await loadVideo(media.url, options.signal);
       const sourceIn = Math.max(0, clip.sourceIn ?? 0);
       const sourceOut = Math.min(video.duration || Infinity, clip.sourceOut ?? sourceIn + clip.duration * (clip.speed || 1));
       const duration = Math.max(1 / fps, sourceOut - sourceIn);

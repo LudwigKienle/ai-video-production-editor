@@ -189,6 +189,7 @@ const ExportWorkspace: React.FC<ExportWorkspaceProps> = ({ mediaItems, timelineC
     // ─── Queue runner ───────────────────────────────────────────────────
     const runningRef = useRef(false);
     const cancelRef = useRef(false);
+    const bakeAbortRef = useRef<AbortController | null>(null);
     const currentJobRef = useRef<ExportJob | null>(null);
     const bakeCacheRef = useRef<{ key: string; project: { timelineClips: TimelineClip[]; timelineTracks: TimelineTrack[]; mediaItems: MediaItem[] } } | null>(null);
 
@@ -340,14 +341,24 @@ const ExportWorkspace: React.FC<ExportWorkspaceProps> = ({ mediaItems, timelineC
                 // renderer as the preview so the export matches what you saw.
                 if (clipsNeedingBake(exportProject).length > 0) {
                     setRenderDetail('Rendering Lens & Film FX …');
+                    const bakeAbort = new AbortController();
+                    bakeAbortRef.current = bakeAbort;
+                    try {
                     exportProject = await bakeFxForExport(exportProject, {
                         folderPath: projectPath,
                         fps: Math.max(1, normalizedSettings.fps || 24),
+                        signal: bakeAbort.signal,
                         onProgress: ({ clipIndex, clipCount, frame, frameCount, note }) => {
                             setProgress(Math.round(((clipIndex + frame / Math.max(1, frameCount)) / clipCount) * 100));
                             setRenderDetail(`${note} · Clip ${clipIndex + 1}/${clipCount} · Frame ${frame}/${frameCount}`);
                         },
                     });
+                    } catch (error) {
+                        if (bakeAbort.signal.aborted) throw new Error(CANCELLED);
+                        throw error;
+                    } finally {
+                        if (bakeAbortRef.current === bakeAbort) bakeAbortRef.current = null;
+                    }
                     setProgress(0);
                 }
                 bakeCacheRef.current = { key: bakeKey, project: exportProject };
@@ -441,6 +452,8 @@ const ExportWorkspace: React.FC<ExportWorkspaceProps> = ({ mediaItems, timelineC
         const job = currentJobRef.current;
         if (!state.runner.cancelRequested || !job || cancelRef.current) return;
         cancelRef.current = true;
+        // Stops an FX bake that runs before FFmpeg (it never sees the sentinel file).
+        bakeAbortRef.current?.abort();
         const folder = live.current.projectPath;
         const ipc = electronProject();
         if (folder && ipc?.writeProjectFile && job.kind !== 'interchange' && job.settings.engine !== 'browser') {
