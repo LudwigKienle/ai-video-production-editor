@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { bakeFxForExport, clipsNeedingBake } from '../fx/bake';
+import { exportBakeKey } from '../fx/bakeKey';
 import { startTask, type TaskHandle } from '../services/taskCenter';
 import { MediaItem, TimelineClip, TimelineTrack } from '../types';
 import type { PreviewPlayerHandle } from '../components/PreviewPlayer';
@@ -332,7 +333,7 @@ const ExportWorkspace: React.FC<ExportWorkspaceProps> = ({ mediaItems, timelineC
 
         let exportProject = { timelineClips: clips, timelineTracks: tracks, mediaItems: media };
         if (job.kind !== 'audio') {
-            const bakeKey = `${normalizedSettings.fps}`;
+            const bakeKey = exportBakeKey(normalizedSettings.fps, exportProject, job.range);
             if (bakeCacheRef.current?.key === bakeKey) {
                 exportProject = bakeCacheRef.current.project;
             } else {
