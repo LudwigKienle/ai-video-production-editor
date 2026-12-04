@@ -1,6 +1,6 @@
-/** Parameter editor for one insert (EQ bands with curve, dynamics, limiter, delay). */
+/** Parameter editor for one insert (EQ bands with curve, dynamics, limiter, delay, Dialog Pro). */
 import React, { useMemo } from 'react';
-import { formatDb, type InsertSlot, type SoundMix } from '../model.ts';
+import { DIALOGUE_PRESET_IDS, DIALOGUE_PRESETS, dialoguePresetParams, formatDb, type DialoguePresetId, type InsertSlot, type SoundMix } from '../model.ts';
 import { eqCurvePath } from './widgets.tsx';
 import type { InsertTarget, RunCommand } from './ChannelStrip.tsx';
 
@@ -29,7 +29,7 @@ export const InsertEditor: React.FC<{ mix: SoundMix; target: InsertTarget; run: 
   return (
     <div className="snd-panel snd-insert" data-automation-id={id}>
       <div className="snd-panel__head" style={{ margin: '-8px -8px 0' }}>
-        <span>{targetName} · {slot.kind === 'eq' ? 'Equalizer' : slot.kind === 'compressor' ? 'Kompressor' : slot.kind === 'gate' ? 'Gate' : slot.kind === 'limiter' ? 'Limiter' : 'Delay'}</span>
+        <span>{targetName} · {slot.kind === 'eq' ? 'Equalizer' : slot.kind === 'compressor' ? 'Kompressor' : slot.kind === 'gate' ? 'Gate' : slot.kind === 'limiter' ? 'Limiter' : slot.kind === 'dialogue' ? 'Dialog Pro' : 'Delay'}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className={`snd-btn ${slot.bypass ? '' : 'snd-btn--on'}`} data-automation-id={`${id}-bypass`} onClick={() => run('mixer.bypassInsert', { target: target.target, insertId: slot.id })}>{slot.bypass ? 'Bypass' : 'Aktiv'}</button>
         <button type="button" className="snd-btn" data-automation-id={`${id}-remove`} onClick={() => { run('mixer.removeInsert', { target: target.target, insertId: slot.id }); onClose(); }}>Entfernen</button>
@@ -92,6 +92,36 @@ export const InsertEditor: React.FC<{ mix: SoundMix; target: InsertTarget; run: 
         <>
           <Row id={`${id}-ceiling`} label="Ceiling" value={slot.params.ceilingDb} min={-12} max={0} step={0.1} unit=" dB" onChange={(v) => set({ ceilingDb: v })} />
           <Row id={`${id}-release`} label="Release" value={slot.params.releaseMs} min={1} max={1000} step={1} unit=" ms" onChange={(v) => set({ releaseMs: v })} />
+        </>
+      )}
+      {slot.kind === 'dialogue' && (
+        <>
+          <label className="snd-insert__row">
+            <span>Preset</span>
+            <select className="snd-select" value={slot.params.preset} data-automation-id={`${id}-preset`}
+              onChange={(e) => { if (e.target.value !== 'custom') set({ ...dialoguePresetParams(e.target.value as DialoguePresetId) }); }}>
+              {slot.params.preset === 'custom' && <option value="custom">Eigene Einstellung</option>}
+              {DIALOGUE_PRESET_IDS.map((pid) => <option key={pid} value={pid}>{DIALOGUE_PRESETS[pid].label}</option>)}
+            </select>
+            <output />
+          </label>
+          {([
+            ['denoiseDb', 'Rauschminderung', 0, 30, 0.5, ' dB'],
+            ['dereverb', 'Enthallung', 0, 1, 0.01, ''],
+            ['hpfHz', 'Low Cut', 20, 300, 1, ' Hz'],
+            ['warmthDb', 'Wärme 160 Hz', -12, 12, 0.5, ' dB'],
+            ['mudDb', 'Mulm 320 Hz', -12, 12, 0.5, ' dB'],
+            ['presenceDb', 'Präsenz 3,8 kHz', -12, 12, 0.5, ' dB'],
+            ['airDb', 'Luft 11 kHz', -12, 12, 0.5, ' dB'],
+            ['deessDb', 'De-Esser', 0, 18, 0.5, ' dB'],
+            ['deessFreq', 'S-Frequenz', 3000, 12000, 50, ' Hz'],
+            ['levelerDb', 'Leveler ±', 0, 18, 0.5, ' dB'],
+            ['compression', 'Kompression', 0, 1, 0.01, ''],
+            ['outputDb', 'Ausgang', -24, 24, 0.5, ' dB'],
+            ['mix', 'Dry/Wet', 0, 1, 0.01, ''],
+          ] as const).map(([key, label, min, max, step, unit]) => (
+            <Row key={key} id={`${id}-${key}`} label={label} value={slot.params[key] as number} min={min} max={max} step={step} unit={unit} onChange={(v) => set({ [key]: v, preset: 'custom' })} />
+          ))}
         </>
       )}
       {slot.kind === 'delay' && (

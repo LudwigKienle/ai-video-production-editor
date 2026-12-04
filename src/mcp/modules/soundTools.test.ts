@@ -140,7 +140,10 @@ const CASES: Record<string, { prepare?: (env: Env) => Promise<Record<string, unk
   sound_bus_add: { args: () => ({ kind: 'aux', name: 'Slap' }), check: (e, r) => assert.ok(e.mix().buses.some((b) => b.id === r.busId && b.name === 'Slap')) },
   sound_bus_remove: { args: () => ({ busId: 'sub-effects' }), check: (e) => assert.ok(!e.mix().buses.some((b) => b.id === 'sub-effects')) },
   sound_bus_set: { args: () => ({ busId: 'sub-music', gainDb: -3, mute: true }), check: (e) => assert.ok(e.mix().buses.some((b) => b.id === 'sub-music' && b.gainDb === -3 && b.mute)) },
-  sound_master_set: { args: () => ({ targetLufs: -14, ceilingDb: -2 }), check: (e) => assert.deepEqual([e.mix().master.targetLufs, e.mix().master.limiter.ceilingDb], [-14, -2]) },
+  sound_master_set: {
+    args: () => ({ targetLufs: -14, ceilingDb: -2, normalizeOnExport: true }),
+    check: (e) => assert.deepEqual([e.mix().master.targetLufs, e.mix().master.limiter.ceilingDb, e.mix().master.normalizeOnExport], [-14, -2, true]),
+  },
   sound_clip_set_gain: { args: () => ({ clipIds: ['c1'], db: -6.0206 }), check: (e) => assert.ok(Math.abs((e.state.timelineClips[0].volume ?? 1) - 0.5) < 1e-4) },
   sound_clip_nudge_gain: { args: () => ({ clipIds: 'c2', deltaDb: 6.0206 }), check: (e) => assert.ok(Math.abs((e.state.timelineClips[2].volume ?? 1) - 2) < 1e-3) },
   sound_clip_set_fade: { args: () => ({ clipIds: ['c2'], side: 'out', duration: 1.5, curve: 's-curve' }), check: (e) => assert.deepEqual(e.mix().clips.c2.fadeOut, { duration: 1.5, curve: 's-curve' }) },
@@ -192,6 +195,24 @@ const CASES: Record<string, { prepare?: (env: Env) => Promise<Record<string, unk
   sound_studio_duck_music: {
     prepare: async (e) => { await e.mcp.call('sound_studio_auto_route', {}); },
     args: () => ({ amountDb: -12 }), check: (e) => assert.ok((e.mix().tracks.a2.automation.volume ?? []).some((p) => p.value === -12)),
+  },
+  sound_dialogue_apply: {
+    // no roles yet: the dialog track is detected by name and media
+    args: () => ({ preset: 'broadcast' }),
+    check: (e, r) => {
+      const slot = e.mix().tracks.a1.inserts[0];
+      assert.ok(slot.kind === 'dialogue' && slot.params.preset === 'broadcast');
+      assert.deepEqual(Object.keys(r.inserts as Record<string, string>), ['a1']);
+      assert.equal(e.mix().tracks.a2, undefined, 'music track untouched');
+    },
+  },
+  sound_dialogue_bypass: {
+    prepare: async (e) => { await e.mcp.call('sound_dialogue_apply', { preset: 'cinema', trackIds: ['a1'] }); },
+    args: () => ({}),
+    check: (e, r) => {
+      assert.equal(r.bypass, true);
+      assert.equal(e.mix().tracks.a1.inserts[0].bypass, true);
+    },
   },
   sound_mix_reset: {
     prepare: async (e) => { await e.mcp.call('sound_mixer_set_fader', { trackId: 'a1', db: -20 }); },

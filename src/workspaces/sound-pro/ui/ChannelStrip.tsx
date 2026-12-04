@@ -13,7 +13,7 @@ import { EqMini, Fader, Meter, PanControl } from './widgets.tsx';
 export type RunCommand = (id: string, params?: Record<string, unknown>) => unknown;
 export type InsertTarget = { target: string; insertId: string } | null;
 
-const INSERT_LABEL: Record<InsertSlot['kind'], string> = { eq: 'EQ', compressor: 'Comp', gate: 'Gate', limiter: 'Limit', delay: 'Delay' };
+const INSERT_LABEL: Record<InsertSlot['kind'], string> = { eq: 'EQ', compressor: 'Comp', gate: 'Gate', limiter: 'Limit', delay: 'Delay', dialogue: 'Dialog' };
 const SLOT_LETTERS = ['A', 'B', 'C', 'D', 'E'];
 const AUTOMATION_LABEL: Record<AutomationMode, string> = { off: 'Aus', read: 'Read', touch: 'Touch', latch: 'Latch', write: 'Write' };
 
@@ -43,6 +43,7 @@ const InsertSlots: React.FC<{ target: string; inserts: InsertSlot[]; run: RunCom
             <option value="gate">Gate</option>
             <option value="limiter">Limiter</option>
             <option value="delay">Delay</option>
+            <option value="dialogue">Dialog Pro</option>
           </select>
         );
       }
