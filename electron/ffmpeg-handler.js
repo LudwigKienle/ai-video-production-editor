@@ -1296,6 +1296,8 @@ const resolveSoundMixEntry = async ({ folderPath, project, range, options, onPro
             range: { start: range.start, end: range.end },
             sampleRate: options.audio.sampleRate,
             channels: options.audio.channels,
+            // Sound workspace master: "Export auf Ziel-Loudness normalisieren" (LUFS + true-peak limit)
+            normalize: project?.soundMix?.master?.normalizeOnExport === true,
             onProgress: (fraction) => {
                 if (onProgress) onProgress({ stage: 'audio-mixdown', percent: clamp(Number(fraction) || 0, 0, 1) * 100, jobId: options.jobId });
             },

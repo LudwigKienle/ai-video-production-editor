@@ -11,6 +11,13 @@
  *   → mute → pan → [post-fader sends] → output bus
  * Busses are processed after all tracks in dependency order (sub/aux before
  * main), main feeds the master: gain → limiter → output.
+ *
+ * Latency compensation: inserts with a processing delay (Dialog Pro's STFT)
+ * report it; every track reads its clips ahead by the delay of its own chain
+ * plus the busses it feeds, so every path arrives at the master in sync with
+ * the picture. After a locate the engine pre-rolls twice the largest delay
+ * (output discarded) so the delayed paths start filled. Sends to an aux bus
+ * are not compensated (a reverb return 20 ms late is inaudible).
  */
 
 import { evaluateAutomation, isAutomationPlaying } from '../automation.ts';
@@ -137,6 +144,10 @@ type CompiledTrack = {
   bufL: Float32Array;
   bufR: Float32Array;
   outBus: string;
+  /** Frames the clips are read ahead (own chain + downstream busses). */
+  lead: number;
+  /** Frames the post-chain signal is ahead (downstream busses only). */
+  postLead: number;
 };
 
 type CompiledBus = {
@@ -169,6 +180,8 @@ export class MixEngine {
   private scratchL: Float32Array;
   private scratchR: Float32Array;
   private gainBuf: Float32Array;
+  private maxLead = 0;
+  private needsPrime = true;
   meters: MeterSnapshot = { tracks: {}, buses: {}, master: emptyMeter() };
 
   constructor(options: MixEngineOptions) {
@@ -238,6 +251,8 @@ export class MixEngine {
         bufL: new Float32Array(this.maxBlock),
         bufR: new Float32Array(this.maxBlock),
         outBus: mix.buses.some((b) => b.id === tm.outputBusId) ? tm.outputBusId : mainId,
+        lead: 0,
+        postLead: 0,
       };
     });
     this.trackChains = keepTrackChains;
@@ -272,6 +287,27 @@ export class MixEngine {
     };
     this.buses = compiled.sort((a, b) => depth(b) - depth(a));
     this.busById = new Map(this.buses.map((b) => [b.bus.id, b]));
+
+    // latency compensation: delay of a bus path = its chain + everything downstream
+    const pathLatency = (busId: string | null): number => {
+      let total = 0;
+      let cur = busId ? this.busById.get(busId) : undefined;
+      const seen = new Set<string>();
+      while (cur && !seen.has(cur.bus.id)) {
+        seen.add(cur.bus.id);
+        total += cur.chain.latency();
+        cur = cur.outBus ? this.busById.get(cur.outBus) : undefined;
+      }
+      return total;
+    };
+    let maxLead = 0;
+    for (const track of this.tracks) {
+      track.postLead = pathLatency(track.outBus);
+      track.lead = track.postLead + track.chain.latency();
+      if (track.lead > maxLead) maxLead = track.lead;
+    }
+    if (maxLead !== this.maxLead) this.needsPrime = true;
+    this.maxLead = maxLead;
     this.masterLimiter.update({ id: 'master-limiter', kind: 'limiter', bypass: false, params: { ceilingDb: mix.master.limiter.ceilingDb, releaseMs: 50 } });
     this.resetMeters();
   }
@@ -280,11 +316,45 @@ export class MixEngine {
     return this.mix;
   }
 
-  /** Clears filter / dynamics / delay memory (after a seek). */
+  /** Clears filter / dynamics / delay memory (after a seek). Learned noise profiles stay. */
   resetState(): void {
     for (const t of this.tracks) t.chain.reset();
     for (const b of this.buses) b.chain.reset();
     this.masterLimiter.reset();
+    this.needsPrime = true;
+  }
+
+  /** Largest compensated processing delay, frames. */
+  get latencyFrames(): number {
+    return this.maxLead;
+  }
+
+  /**
+   * Renders a stretch and throws the result away, so adaptive processors
+   * (Dialog Pro noise tracking) learn the material before the real render.
+   */
+  learn(startFrame: number, frames: number): void {
+    let done = 0;
+    while (done < frames) {
+      const n = Math.min(this.maxBlock, frames - done);
+      this.renderBlock(startFrame + done, n, this.scratchL.subarray(0, n), this.scratchR.subarray(0, n));
+      done += n;
+    }
+    this.resetState();
+    this.resetMeters();
+  }
+
+  private prime(startFrame: number): void {
+    this.needsPrime = false;
+    const frames = 2 * this.maxLead;
+    if (frames <= 0) return;
+    let done = 0;
+    while (done < frames) {
+      const n = Math.min(this.maxBlock, frames - done);
+      this.renderBlock(startFrame - frames + done, n, this.scratchL.subarray(0, n), this.scratchR.subarray(0, n));
+      done += n;
+    }
+    this.resetMeters();
   }
 
   resetMeters(): void {
@@ -305,6 +375,7 @@ export class MixEngine {
    * `outL`/`outR` (overwritten). Frames beyond `maxBlock` are rendered in chunks.
    */
   render(startFrame: number, frames: number, outL: Float32Array, outR: Float32Array): void {
+    if (this.needsPrime) this.prime(startFrame);
     let done = 0;
     while (done < frames) {
       const n = Math.min(this.maxBlock, frames - done);
@@ -315,9 +386,6 @@ export class MixEngine {
 
   private renderBlock(startFrame: number, n: number, outL: Float32Array, outR: Float32Array): void {
     const sr = this.sampleRate;
-    const t0 = startFrame / sr;
-    const t1 = (startFrame + n) / sr;
-    const tMid = (t0 + t1) / 2;
     for (const b of this.buses) {
       b.bufL.fill(0, 0, n);
       b.bufR.fill(0, 0, n);
@@ -328,9 +396,12 @@ export class MixEngine {
       L.fill(0, 0, n);
       R.fill(0, 0, n);
       let hasSignal = false;
+      const readFrame = startFrame + track.lead;
+      const r0 = readFrame / sr;
+      const r1 = (readFrame + n) / sr;
       for (const clip of track.clips) {
-        if (clip.end <= t0 || clip.start >= t1) continue;
-        if (this.mixClip(clip, startFrame, n, L, R)) hasSignal = true;
+        if (clip.end <= r0 || clip.start >= r1) continue;
+        if (this.mixClip(clip, readFrame, n, L, R)) hasSignal = true;
       }
       const meter = (this.meters.tracks[track.id] ??= emptyMeter());
       if (!hasSignal && track.mix.inserts.length === 0) {
@@ -343,6 +414,9 @@ export class MixEngine {
       meter.reductionDb = track.chain.reductionDb();
 
       const auto = isAutomationPlaying(tm.automationMode) ? tm.automation : {};
+      // the post-chain signal is `postLead` frames ahead of the master; automate it in its own time
+      const postFrame = startFrame + track.postLead;
+      const tMid = (postFrame + n / 2) / sr;
       const mutedByAuto = evaluateAutomation(auto.mute, tMid, 0) >= 0.5;
       const audible = track.audible && !mutedByAuto;
 
@@ -359,7 +433,7 @@ export class MixEngine {
       const volPts = auto.volume;
       const gains = this.gainBuf;
       if (volPts && volPts.length) {
-        for (let i = 0; i < n; i++) gains[i] = dbToGain(evaluateAutomation(volPts, (startFrame + i) / sr, tm.gainDb));
+        for (let i = 0; i < n; i++) gains[i] = dbToGain(evaluateAutomation(volPts, (postFrame + i) / sr, tm.gainDb));
       } else {
         gains.fill(dbToGain(tm.gainDb), 0, n);
       }

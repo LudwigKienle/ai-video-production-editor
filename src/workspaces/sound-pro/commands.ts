@@ -27,6 +27,8 @@ import {
   dbToGain,
   defaultClipMix,
   defaultTrackMix,
+  DIALOGUE_PRESET_IDS,
+  dialoguePresetParams,
   gainToDb,
   mainBusId,
   makeId,
@@ -184,7 +186,7 @@ const EDIT_MODES: EditMode[] = ['shuffle', 'slip', 'spot', 'grid'];
 const TOOLS: EditTool[] = ['smart', 'trimmer', 'selector', 'grabber'];
 const VIEWS: SoundView[] = ['fairlight', 'protools', 'studio'];
 const CURVES: FadeCurve[] = ['linear', 'equal-power', 'exponential', 's-curve'];
-const INSERT_KINDS: InsertKind[] = ['eq', 'compressor', 'gate', 'limiter', 'delay'];
+const INSERT_KINDS: InsertKind[] = ['eq', 'compressor', 'gate', 'limiter', 'delay', 'dialogue'];
 
 const parseParam = (p: Record<string, unknown>): AutomationParam => {
   const raw = text(p, 'param');
@@ -358,7 +360,7 @@ export const SOUND_COMMANDS: SoundCommand[] = [
   },
   {
     id: 'mixer.addInsert', label: 'Insert hinzufügen', group: 'Mixer',
-    description: 'Fügt einer Spur oder einem Bus ein Insert hinzu (eq, compressor, gate, limiter, delay); max. 5.',
+    description: 'Fügt einer Spur oder einem Bus ein Insert hinzu (eq, compressor, gate, limiter, delay, dialogue = Dialog Pro); max. 5.',
     params: schema({ target: s('string', 'Spur- oder Bus-ID'), kind: s('string', INSERT_KINDS.join(' | ')), index: s('number', 'optional: Position 0–4') }, ['target', 'kind']),
     run: (st, p) => {
       const target = text(p, 'target');
@@ -558,7 +560,8 @@ export const SOUND_COMMANDS: SoundCommand[] = [
     description: 'Master-Pegel, Limiter, Loudness-Ziel (LUFS) und True-Peak-Grenze.',
     params: schema({
       gainDb: s('number', 'optional'), limiterEnabled: s('boolean', 'optional'), ceilingDb: s('number', 'optional'),
-      targetLufs: s('number', 'optional, z. B. −23 (EBU R128), −16, −14'), truePeakLimitDb: s('number', 'optional'),
+      targetLufs: s('number', 'optional, z. B. −24 (ATSC), −23 (EBU R128), −16, −14'), truePeakLimitDb: s('number', 'optional'),
+      normalizeOnExport: s('boolean', 'optional: Video-Export auf targetLufs normalisieren (True-Peak-begrenzt)'),
     }),
     run: (st, p) => {
       const m = st.mix.master;
@@ -570,6 +573,7 @@ export const SOUND_COMMANDS: SoundCommand[] = [
             limiter: { enabled: bool(p, 'limiterEnabled', m.limiter.enabled), ceilingDb: optNum(p, 'ceilingDb', -24, 0) ?? m.limiter.ceilingDb },
             targetLufs: optNum(p, 'targetLufs', -40, -5) ?? m.targetLufs,
             truePeakLimitDb: optNum(p, 'truePeakLimitDb', -12, 0) ?? m.truePeakLimitDb,
+            normalizeOnExport: bool(p, 'normalizeOnExport', m.normalizeOnExport),
           },
         },
       };
@@ -990,6 +994,68 @@ export const SOUND_COMMANDS: SoundCommand[] = [
         mix = withTrack(mix, track.id, (t) => ({ ...t, role, outputBusId: STEM_BUS_IDS[role] }));
       }
       return { mix, result: { assigned } };
+    },
+  },
+  {
+    id: 'dialogue.apply', label: 'Dialog veredeln', group: 'Studio',
+    description:
+      'Legt „Dialog Pro“ (Rauschminderung, Enthallung, De-Esser, EQ, Leveler, Kompressor) mit einem Preset auf Dialogspuren, '
+      + 'oder setzt das Preset eines vorhandenen Dialog-Pro-Inserts. Ohne trackIds: alle Spuren mit der Rolle Dialog '
+      + '(oder, wenn keine Rolle vergeben ist, die als Dialog erkannten). Presets: ' + DIALOGUE_PRESET_IDS.join(', ') + '.',
+    params: schema({
+      preset: s('string', DIALOGUE_PRESET_IDS.join(' | ')),
+      trackIds: s('array', 'optional: Spur-IDs', { items: { type: 'string' } }),
+    }, ['preset']),
+    run: (st, p) => {
+      const preset = pick(p, 'preset', DIALOGUE_PRESET_IDS);
+      let targets: string[];
+      if (Array.isArray(p.trackIds) && p.trackIds.length) {
+        targets = ids(p, 'trackIds');
+        targets.forEach((id) => requireTrack(st, id));
+      } else {
+        const withAudio = st.tracks.filter((t) => st.clips.some((c) => c.trackId === t.id && st.media.some((m) => m.id === c.mediaId && (m.type === 'audio' || m.type === 'video'))));
+        targets = withAudio.filter((t) => st.mix.tracks[t.id]?.role === 'dialog').map((t) => t.id);
+        if (!targets.length) targets = withAudio.filter((t) => !st.mix.tracks[t.id]?.role && guessRole(t, st.clips, st.media) === 'dialog').map((t) => t.id);
+        if (!targets.length) fail('Keine Dialogspur gefunden. Rolle „Dialog“ vergeben (oder „Stems zuordnen“) oder trackIds angeben.');
+      }
+      assertUnlocked(st, targets);
+      let mix = st.mix;
+      const inserts: Record<string, string> = {};
+      const skipped: string[] = [];
+      for (const trackId of targets) {
+        const current = mix.tracks[trackId]?.inserts ?? [];
+        const existing = current.find((x) => x.kind === 'dialogue');
+        if (existing) {
+          inserts[trackId] = existing.id;
+          mix = withTrack(mix, trackId, (t) => ({ ...t, inserts: t.inserts.map((x) => (x.id === existing.id ? { ...x, bypass: false, params: dialoguePresetParams(preset) } as InsertSlot : x)) }));
+          continue;
+        }
+        if (current.length >= MAX_INSERTS) {
+          skipped.push(trackId);
+          continue;
+        }
+        const slot = { ...createInsert('dialogue'), params: dialoguePresetParams(preset) } as InsertSlot;
+        inserts[trackId] = slot.id;
+        // first in the chain: clean-up belongs before any creative processing
+        mix = withTrack(mix, trackId, (t) => ({ ...t, inserts: [slot, ...t.inserts] }));
+      }
+      if (!Object.keys(inserts).length) fail('Alle Insert-Plätze der Dialogspuren sind belegt.');
+      return { mix, result: { preset, inserts, skipped } };
+    },
+  },
+  {
+    id: 'dialogue.bypass', label: 'Dialog Pro vergleichen (A/B)', group: 'Studio',
+    description: 'Schaltet alle Dialog-Pro-Inserts auf Bypass oder wieder aktiv (Vorher/Nachher-Vergleich, Timing bleibt gleich).',
+    params: schema({ bypass: s('boolean', 'optional: true = Bypass; ohne Wert umschalten') }),
+    run: (st, p) => {
+      const all = Object.values(st.mix.tracks).flatMap((t) => t.inserts).filter((x) => x.kind === 'dialogue');
+      if (!all.length) fail('Es gibt noch kein Dialog-Pro-Insert. Erst „Dialog veredeln“ ausführen.');
+      const bypass = bool(p, 'bypass', !all.every((x) => x.bypass));
+      const tracks: SoundMix['tracks'] = {};
+      for (const [id, t] of Object.entries(st.mix.tracks)) {
+        tracks[id] = t.inserts.some((x) => x.kind === 'dialogue') ? { ...t, inserts: t.inserts.map((x) => (x.kind === 'dialogue' ? { ...x, bypass } : x)) } : t;
+      }
+      return { mix: { ...st.mix, tracks }, result: { bypass, count: all.length } };
     },
   },
   {

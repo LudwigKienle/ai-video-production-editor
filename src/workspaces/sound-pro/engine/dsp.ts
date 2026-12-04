@@ -19,12 +19,18 @@ import {
   type GateParams,
   type InsertSlot,
   type LimiterParams,
+  normalizeDialogueParams,
 } from '../model.ts';
+import { DialogueProcessor } from './dialogue.ts';
 
 export interface StereoProcessor {
   process(left: Float32Array, right: Float32Array, frames: number): void;
   update(slot: InsertSlot): void;
   reset(): void;
+  /** Processing delay in samples (look-ahead / STFT). The mix engine compensates it. */
+  readonly latency?: number;
+  /** Bypass for processors with latency: keeps the delay so timing does not jump. */
+  processBypassed?(left: Float32Array, right: Float32Array, frames: number): void;
 }
 
 /* ─── biquad ─── */
@@ -331,6 +337,33 @@ export class DelayProcessor implements StereoProcessor {
   }
 }
 
+/** "Dialog Pro" insert, see dialogue.ts. */
+export class DialogueInsert implements StereoProcessor {
+  private proc: DialogueProcessor;
+  constructor(sampleRate: number, slot: InsertSlot) {
+    this.proc = new DialogueProcessor(sampleRate, slot.kind === 'dialogue' ? slot.params : normalizeDialogueParams(null));
+  }
+  get latency(): number {
+    return this.proc.latency;
+  }
+  get reductionDb(): number {
+    return this.proc.reductionDb;
+  }
+  update(slot: InsertSlot): void {
+    if (slot.kind !== 'dialogue') return;
+    this.proc.configure(slot.params);
+  }
+  process(left: Float32Array, right: Float32Array, frames: number): void {
+    this.proc.process(left, right, frames, false);
+  }
+  processBypassed(left: Float32Array, right: Float32Array, frames: number): void {
+    this.proc.process(left, right, frames, true);
+  }
+  reset(): void {
+    this.proc.reset();
+  }
+}
+
 export const createProcessor = (slot: InsertSlot, sampleRate: number): StereoProcessor => {
   switch (slot.kind) {
     case 'eq':
@@ -343,6 +376,8 @@ export const createProcessor = (slot: InsertSlot, sampleRate: number): StereoPro
       return new LimiterProcessor(sampleRate, slot);
     case 'delay':
       return new DelayProcessor(sampleRate, slot);
+    case 'dialogue':
+      return new DialogueInsert(sampleRate, slot);
     default:
       throw new Error('unknown insert');
   }
@@ -371,16 +406,25 @@ export class InsertChain {
 
   process(left: Float32Array, right: Float32Array, frames: number): void {
     for (const slot of this.order) {
-      if (slot.bypass) continue;
-      this.procs.get(slot.id)?.proc.process(left, right, frames);
+      const proc = this.procs.get(slot.id)?.proc;
+      if (!proc) continue;
+      if (!slot.bypass) proc.process(left, right, frames);
+      else if (proc.processBypassed) proc.processBypassed(left, right, frames);
     }
+  }
+
+  /** Total processing delay of the chain in samples (bypassed inserts keep theirs). */
+  latency(): number {
+    let total = 0;
+    for (const slot of this.order) total += this.procs.get(slot.id)?.proc.latency ?? 0;
+    return total;
   }
 
   /** Largest gain reduction (dB, ≤ 0) of the dynamics inserts in the last block. */
   reductionDb(): number {
     let r = 0;
     for (const { proc } of this.procs.values()) {
-      if (proc instanceof CompressorProcessor || proc instanceof LimiterProcessor) r = Math.min(r, proc.reductionDb);
+      if (proc instanceof CompressorProcessor || proc instanceof LimiterProcessor || proc instanceof DialogueInsert) r = Math.min(r, proc.reductionDb);
     }
     return r;
   }

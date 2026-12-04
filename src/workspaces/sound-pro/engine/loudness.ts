@@ -257,6 +257,78 @@ export const measureLoudness = (left: Float32Array, right: Float32Array | null, 
   return meter.summary();
 };
 
+/**
+ * Per-sample true-peak envelope (linear, max of both channels): the sample
+ * peak plus the 4× interpolated points next to each sample.
+ */
+export const truePeakEnvelope = (left: Float32Array, right: Float32Array): Float32Array => {
+  const n = left.length;
+  const env = new Float32Array(n);
+  for (let i = 0; i < n; i++) env[i] = Math.max(Math.abs(left[i]), Math.abs(right[i]));
+  const half = TP_TAPS / 2;
+  for (let i = TP_TAPS - 1; i < n; i++) {
+    const base = i - TP_TAPS + 1;
+    let m = 0;
+    for (let p = 1; p < TP_FACTOR; p++) {
+      const taps = TP_PHASES[p];
+      let sl = 0, sr = 0;
+      for (let k = 0; k < TP_TAPS; k++) {
+        sl += left[base + k] * taps[k];
+        sr += right[base + k] * taps[k];
+      }
+      const v = Math.max(Math.abs(sl), Math.abs(sr));
+      if (v > m) m = v;
+    }
+    // the interpolated points sit between the two centre taps
+    const a = base + half - 1;
+    if (m > env[a]) env[a] = m;
+    if (m > env[a + 1]) env[a + 1] = m;
+  }
+  return env;
+};
+
+/**
+ * Offline true-peak limiter (look-ahead, no overshoot): the gain never
+ * exceeds what the true-peak envelope allows, attack is a linear ramp over
+ * `lookaheadMs`, release exponential. Works in place; returns the largest
+ * reduction in dB (≤ 0).
+ */
+export const limitTruePeak = (left: Float32Array, right: Float32Array, sampleRate: number, ceilingDb: number, lookaheadMs = 1.5, releaseMs = 120): number => {
+  const n = left.length;
+  if (n === 0) return 0;
+  const ceiling = Math.pow(10, ceilingDb / 20);
+  const env = truePeakEnvelope(left, right);
+  const W = Math.max(2, Math.round((lookaheadMs / 1000) * sampleRate));
+  // required gain per sample
+  const req = new Float32Array(n);
+  for (let i = 0; i < n; i++) req[i] = env[i] > ceiling ? ceiling / env[i] : 1;
+  // forward sliding minimum: m[i] = min(req[i .. i+W−1]) (monotonic deque)
+  const m = new Float32Array(n);
+  const dq = new Int32Array(n);
+  let head = 0, tail = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    while (tail > head && req[dq[tail - 1]] >= req[i]) tail--;
+    dq[tail++] = i;
+    while (dq[head] > i + W - 1) head++;
+    m[i] = req[dq[head]];
+  }
+  // box average of m over the previous W samples stays ≤ req (smooth attack)
+  const rel = Math.exp(-1 / Math.max(1, (releaseMs / 1000) * sampleRate));
+  let acc = W; // the window starts filled with unity gain (before the first sample)
+  let g = 1;
+  let minGain = 1;
+  for (let i = 0; i < n; i++) {
+    acc += m[i] - (i >= W ? m[i - W] : 1);
+    const target = Math.min(acc / W, req[i]);
+    // falls at once (target is already a smooth ramp), recovers slowly; never above target
+    g = target < g ? target : target + rel * (g - target);
+    left[i] *= g;
+    right[i] *= g;
+    if (g < minGain) minGain = g;
+  }
+  return minGain < 1 ? 20 * Math.log10(minGain) : 0;
+};
+
 /** Gain (dB) that brings `summary` to `targetLufs` without letting the true peak exceed `truePeakLimitDb`. */
 export const normalizationGainDb = (summary: LoudnessSummary, targetLufs: number, truePeakLimitDb: number): { gainDb: number; peakLimited: boolean } => {
   if (!Number.isFinite(summary.integratedLufs)) return { gainDb: 0, peakLimited: false };

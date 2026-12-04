@@ -26,18 +26,52 @@ export type BusKind = 'main' | 'sub' | 'aux';
 export type EqBandType = 'highpass' | 'lowshelf' | 'peaking' | 'highshelf' | 'lowpass';
 export type EqBand = { type: EqBandType; enabled: boolean; freq: number; gainDb: number; q: number };
 
-export type InsertKind = 'eq' | 'compressor' | 'gate' | 'limiter' | 'delay';
+export type InsertKind = 'eq' | 'compressor' | 'gate' | 'limiter' | 'delay' | 'dialogue';
 export type EqParams = { bands: EqBand[] };
 export type CompressorParams = { thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number };
 export type GateParams = { thresholdDb: number; rangeDb: number; attackMs: number; releaseMs: number };
 export type LimiterParams = { ceilingDb: number; releaseMs: number };
 export type DelayParams = { timeMs: number; feedback: number; mix: number };
+/**
+ * "Dialog Pro" chain (engine/dialogue.ts). Macro parameters, every one at 0
+ * means "stage off". `preset` only records where the values came from.
+ */
+export type DialogueParams = {
+  preset: DialoguePresetId | 'custom';
+  /** Maximum noise reduction depth, dB (0 = off). */
+  denoiseDb: number;
+  /** Late reverb suppression 0..1. */
+  dereverb: number;
+  /** High-pass corner, Hz (20 = off). */
+  hpfHz: number;
+  /** Low shelf at 160 Hz, dB. */
+  warmthDb: number;
+  /** Bell at 320 Hz (boxiness / mud), dB. */
+  mudDb: number;
+  /** Bell at 3.8 kHz (intelligibility), dB. */
+  presenceDb: number;
+  /** High shelf at 11 kHz, dB. */
+  airDb: number;
+  /** Maximum de-esser reduction, dB (0 = off). */
+  deessDb: number;
+  /** De-esser band, Hz. */
+  deessFreq: number;
+  /** Leveler range ± dB (0 = off). */
+  levelerDb: number;
+  /** Compression amount 0..1. */
+  compression: number;
+  outputDb: number;
+  /** Dry/wet 0..1. */
+  mix: number;
+};
+export type DialoguePresetId = 'natural' | 'cinema' | 'broadcast' | 'podcast' | 'rescue' | 'phone';
 export type InsertParamsByKind = {
   eq: EqParams;
   compressor: CompressorParams;
   gate: GateParams;
   limiter: LimiterParams;
   delay: DelayParams;
+  dialogue: DialogueParams;
 };
 export type InsertSlot = {
   [K in InsertKind]: { id: string; kind: K; bypass: boolean; params: InsertParamsByKind[K] };
@@ -87,6 +121,8 @@ export type MasterMix = {
   /** Delivery target (integrated loudness, LUFS). */
   targetLufs: number;
   truePeakLimitDb: number;
+  /** Video export: bring the mix to `targetLufs` (true-peak limited to `truePeakLimitDb`). */
+  normalizeOnExport: boolean;
 };
 
 export type AdrCue = { id: string; trackId: string | null; start: number; end: number; character: string; line: string; note: string; done: boolean };
@@ -158,6 +194,58 @@ export const defaultEqBands = (): EqBand[] => [
   { type: 'lowpass', enabled: false, freq: 18000, gainDb: 0, q: 0.707 },
 ];
 
+/* ─── dialogue presets ─── */
+
+const DIALOGUE_BASE: Omit<DialogueParams, 'preset'> = {
+  denoiseDb: 12, dereverb: 0.3, hpfHz: 80, warmthDb: 1, mudDb: -2.5, presenceDb: 2.5, airDb: 2,
+  deessDb: 6, deessFreq: 6500, levelerDb: 6, compression: 0.45, outputDb: 0, mix: 1,
+};
+
+export const DIALOGUE_PRESETS: Record<DialoguePresetId, { label: string; hint: string; params: Omit<DialogueParams, 'preset'> }> = {
+  natural: {
+    label: 'Natürlich',
+    hint: 'Leise Aufräumen: wenig Rauschminderung, sanfter EQ, kaum Kompression.',
+    params: { ...DIALOGUE_BASE, denoiseDb: 8, dereverb: 0.15, warmthDb: 0.5, mudDb: -1.5, presenceDb: 1.5, airDb: 1, deessDb: 4, levelerDb: 4, compression: 0.25 },
+  },
+  cinema: {
+    label: 'Kino (Hollywood)',
+    hint: 'Film-Dialog: sauber, präsent, warm, gleichmäßig. Für −24 LKFS / −27 LUFS Dialog-Mischungen.',
+    params: { ...DIALOGUE_BASE, denoiseDb: 14, dereverb: 0.4, hpfHz: 75, warmthDb: 1.5, mudDb: -3, presenceDb: 2.5, airDb: 2.5, deessDb: 6, levelerDb: 6, compression: 0.45 },
+  },
+  broadcast: {
+    label: 'Broadcast / Interview',
+    hint: 'Deutlich und dicht wie im TV-Interview: mehr Präsenz und Kompression.',
+    params: { ...DIALOGUE_BASE, denoiseDb: 14, dereverb: 0.35, hpfHz: 90, warmthDb: 0.5, mudDb: -3, presenceDb: 3.5, airDb: 2, deessDb: 7, levelerDb: 8, compression: 0.65 },
+  },
+  podcast: {
+    label: 'Podcast nah',
+    hint: 'Nahe, volle Stimme für Voice-over und Podcast, für −16/−14 LUFS.',
+    params: { ...DIALOGUE_BASE, denoiseDb: 12, dereverb: 0.3, hpfHz: 70, warmthDb: 2.5, mudDb: -2.5, presenceDb: 2, airDb: 3, deessDb: 7, levelerDb: 8, compression: 0.7 },
+  },
+  rescue: {
+    label: 'Rettung (laute Location)',
+    hint: 'Für verrauschte oder hallige Takes: kräftige Rauschminderung und Enthallung.',
+    params: { ...DIALOGUE_BASE, denoiseDb: 24, dereverb: 0.75, hpfHz: 110, warmthDb: 0.5, mudDb: -4, presenceDb: 3, airDb: 1, deessDb: 6, levelerDb: 8, compression: 0.55 },
+  },
+  phone: {
+    label: 'Telefon / Funk (Effekt)',
+    hint: 'Gestalterischer Effekt: schmalbandig wie Telefon oder Funk.',
+    params: { ...DIALOGUE_BASE, denoiseDb: 10, dereverb: 0.2, hpfHz: 400, warmthDb: -6, mudDb: 3, presenceDb: 6, airDb: -12, deessDb: 0, levelerDb: 6, compression: 0.8 },
+  },
+};
+export const DIALOGUE_PRESET_IDS = Object.keys(DIALOGUE_PRESETS) as DialoguePresetId[];
+
+export const dialoguePresetParams = (preset: DialoguePresetId): DialogueParams => ({ preset, ...DIALOGUE_PRESETS[preset].params });
+
+/** Delivery targets for the export normaliser. */
+export const LOUDNESS_TARGETS: Array<{ lufs: number; truePeakDb: number; label: string }> = [
+  { lufs: -24, truePeakDb: -2, label: '−24 LKFS · Film/TV USA (ATSC A/85)' },
+  { lufs: -23, truePeakDb: -1, label: '−23 LUFS · Broadcast EU (EBU R128)' },
+  { lufs: -27, truePeakDb: -2, label: '−27 LUFS · Netflix-Dialogziel (hier als Programm-Loudness gemessen)' },
+  { lufs: -16, truePeakDb: -1, label: '−16 LUFS · Podcast' },
+  { lufs: -14, truePeakDb: -1, label: '−14 LUFS · Streaming (YouTube, Spotify)' },
+];
+
 export const defaultInsertParams = <K extends InsertKind>(kind: K): InsertParamsByKind[K] => {
   const params: InsertParamsByKind = {
     eq: { bands: defaultEqBands() },
@@ -165,6 +253,7 @@ export const defaultInsertParams = <K extends InsertKind>(kind: K): InsertParams
     gate: { thresholdDb: -50, rangeDb: -40, attackMs: 1, releaseMs: 80 },
     limiter: { ceilingDb: -1, releaseMs: 50 },
     delay: { timeMs: 250, feedback: 0.3, mix: 0.25 },
+    dialogue: dialoguePresetParams('cinema'),
   };
   return params[kind];
 };
@@ -227,7 +316,7 @@ export const createSoundMix = (): SoundMix => ({
   tracks: {},
   clips: {},
   buses: defaultBuses(),
-  master: { gainDb: 0, limiter: { enabled: true, ceilingDb: -1 }, targetLufs: -23, truePeakLimitDb: -1 },
+  master: { gainDb: 0, limiter: { enabled: true, ceilingDb: -1 }, targetLufs: -23, truePeakLimitDb: -1, normalizeOnExport: false },
   adrCues: [],
   ui: defaultUiState(),
 });
@@ -242,7 +331,7 @@ const str = (value: unknown, fallback: string, max = 200): string =>
   typeof value === 'string' ? value.slice(0, max) : fallback;
 
 const EQ_TYPES: EqBandType[] = ['highpass', 'lowshelf', 'peaking', 'highshelf', 'lowpass'];
-const INSERT_KINDS: InsertKind[] = ['eq', 'compressor', 'gate', 'limiter', 'delay'];
+const INSERT_KINDS: InsertKind[] = ['eq', 'compressor', 'gate', 'limiter', 'delay', 'dialogue'];
 const FADE_CURVES: FadeCurve[] = ['linear', 'equal-power', 'exponential', 's-curve'];
 const AUTOMATION_MODES: AutomationMode[] = ['off', 'read', 'touch', 'latch', 'write'];
 
@@ -307,9 +396,34 @@ export const normalizeInsert = (raw: unknown): InsertSlot | null => {
         params: { timeMs: clampNum(p.timeMs, 1, 2000, d.timeMs), feedback: clampNum(p.feedback, 0, 0.95, d.feedback), mix: clampNum(p.mix, 0, 1, d.mix) },
       };
     }
+    case 'dialogue': {
+      return { id, kind, bypass, params: normalizeDialogueParams(p) };
+    }
     default:
       return null;
   }
+};
+
+export const normalizeDialogueParams = (raw: unknown): DialogueParams => {
+  const p = isRecord(raw) ? raw : {};
+  const preset = oneOf(p.preset, [...DIALOGUE_PRESET_IDS, 'custom'] as const, 'cinema');
+  const d = preset === 'custom' ? dialoguePresetParams('cinema') : dialoguePresetParams(preset);
+  return {
+    preset,
+    denoiseDb: clampNum(p.denoiseDb, 0, 30, d.denoiseDb),
+    dereverb: clampNum(p.dereverb, 0, 1, d.dereverb),
+    hpfHz: clampNum(p.hpfHz, 20, 500, d.hpfHz),
+    warmthDb: clampNum(p.warmthDb, -12, 12, d.warmthDb),
+    mudDb: clampNum(p.mudDb, -12, 12, d.mudDb),
+    presenceDb: clampNum(p.presenceDb, -12, 12, d.presenceDb),
+    airDb: clampNum(p.airDb, -12, 12, d.airDb),
+    deessDb: clampNum(p.deessDb, 0, 18, d.deessDb),
+    deessFreq: clampNum(p.deessFreq, 3000, 12000, d.deessFreq),
+    levelerDb: clampNum(p.levelerDb, 0, 18, d.levelerDb),
+    compression: clampNum(p.compression, 0, 1, d.compression),
+    outputDb: clampNum(p.outputDb, -24, 24, d.outputDb),
+    mix: clampNum(p.mix, 0, 1, d.mix),
+  };
 };
 
 const normalizeInserts = (raw: unknown): InsertSlot[] =>
@@ -456,6 +570,7 @@ export const normalizeSoundMix = (raw: unknown): SoundMix => {
       limiter: { enabled: lim.enabled !== false, ceilingDb: clampNum(lim.ceilingDb, -24, 0, -1) },
       targetLufs: clampNum(m.targetLufs, -40, -5, -23),
       truePeakLimitDb: clampNum(m.truePeakLimitDb, -12, 0, -1),
+      normalizeOnExport: m.normalizeOnExport === true,
     },
     adrCues: (Array.isArray(raw.adrCues) ? raw.adrCues : []).filter(isRecord).slice(0, 2000).map<AdrCue>((c) => {
       const start = clampNum(c.start, 0, 1e6, 0);

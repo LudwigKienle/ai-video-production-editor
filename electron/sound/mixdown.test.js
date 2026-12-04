@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-const { mixdownAudio, resolveMediaPath } = require('./mixdown');
+const { mixdownAudio, resolveMediaPath, resolveMediaFile } = require('./mixdown');
 const { encodeWav, decodeWav } = require('../../src/workspaces/sound-pro/engine/wav.ts');
 
 const SR = 48000;
@@ -126,4 +126,16 @@ test('mixdownAudio without soundMix still mixes clip volume and mono output', { 
         fs.rmSync(result.path, { force: true });
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('resolveMediaFile prefers the project copy and falls back to url and sourceUrl', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'avpe-resolve-'));
+    fs.mkdirSync(path.join(dir, 'media'));
+    const local = path.join(dir, 'media', 'a.wav');
+    fs.writeFileSync(local, '');
+    assert.equal(resolveMediaFile(dir, { path: 'media/a.wav', url: 'blob:abc' }), local);
+    assert.equal(resolveMediaFile(dir, { path: 'media/missing.wav', url: pathToFileURL(local).href }), local);
+    assert.equal(resolveMediaFile(dir, { url: 'blob:abc', sourceUrl: pathToFileURL(local).href }), local);
+    assert.equal(resolveMediaFile(dir, { url: 'blob:abc' }), null);
+    fs.rmSync(dir, { recursive: true, force: true });
 });
