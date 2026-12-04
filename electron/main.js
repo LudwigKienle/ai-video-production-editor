@@ -10,6 +10,7 @@ const { registerFxBakeIpc } = require('./fx-bake');
 const { registerOfxIpc } = require('./ofx/registerOfxIpc');
 const { registerMediaBrowseIpc } = require('./media-browse');
 const { registerPlaybackCacheIpc } = require('./playback-cache');
+const { registerLibrary3dIpc } = require('./library-download');
 const {
   ensureAudioMasteringEnvironment,
   probeAudioMasteringEnvironment,
@@ -451,6 +452,8 @@ registerPlaybackCacheIpc(ipcMain, {
   getCacheRoot: () => path.join(app.getPath('userData'), 'media-cache'),
   prepareVideoProxy,
 });
+// 3D libraries (Poly Haven, ambientCG, Sketchfab, Smithsonian): downloads with an app User-Agent, cache without a project.
+registerLibrary3dIpc(ipcMain, { getPath: (name) => app.getPath(name), version: app.getVersion() });
 
 ipcMain.handle('project:exportVideo', async (event, { folderPath, project, settings }) => {
   try {
