@@ -23,6 +23,20 @@ const { fileURLToPath } = require('url');
 const { bounceMix } = require('../../src/workspaces/sound-pro/engine/bounce.ts');
 const { decodeWav, encodeWav } = require('../../src/workspaces/sound-pro/engine/wav.ts');
 
+/**
+ * Local file of a media item: the project copy (`path`) first, then `url`, then
+ * `sourceUrl`. A saved project keeps only `path`, and media loaded into the
+ * renderer often carries a blob: URL, so `url` alone would leave the mix silent.
+ */
+const resolveMediaFile = (folderPath, item) => {
+    if (!item) return null;
+    for (const candidate of [item.path, item.url, item.sourceUrl]) {
+        const filePath = resolveMediaPath(folderPath, candidate);
+        if (filePath && fs.existsSync(filePath)) return filePath;
+    }
+    return null;
+};
+
 const resolveFfmpegPath = () => {
     try {
         const ffmpegStatic = require('ffmpeg-static');
@@ -135,8 +149,8 @@ const mixdownAudio = async (options = {}) => {
     for (const [mediaId, span] of spans) {
         if (signal && signal.aborted) throw new Error('Mixdown abgebrochen');
         const item = media.find((m) => m.id === mediaId);
-        const filePath = resolveMediaPath(folderPath, item && item.url);
-        if (!filePath || !fs.existsSync(filePath)) {
+        const filePath = resolveMediaFile(folderPath, item);
+        if (!filePath) {
             warnings.push(`Audio von „${(item && item.name) || mediaId}“ nicht als lokale Datei gefunden, Clip bleibt stumm.`);
             continue;
         }
@@ -194,4 +208,4 @@ const mixdownAudio = async (options = {}) => {
     };
 };
 
-module.exports = { mixdownAudio, resolveMediaPath };
+module.exports = { mixdownAudio, resolveMediaPath, resolveMediaFile };
