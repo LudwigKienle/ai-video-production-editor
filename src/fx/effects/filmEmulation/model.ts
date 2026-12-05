@@ -16,10 +16,15 @@
  *  - Halation / bloom: separable gaussian blurs of the highlight energy,
  *    re-exposed into the red (and a little green) layer before the curve.
  *
- * The curves are parametric models, not measured sensitometry. The C++ OFX
- * core (FilmEmulationCore.cpp) is a port of this file and cpu.ts; golden
- * frames from it are checked in filmEmulation.test.ts. Change both together.
+ * The curves above are parametric models. The two "(data)" stocks instead run
+ * on a 3D LUT baked from a spectral simulation of the Kodak data sheets
+ * (spectral/): negative, print and projection in one; the sliders then act as
+ * fine adjustment around it (see FILM_DATA_STOCKS). The OFX plugin still
+ * renders v2.1 and has neither.
  */
+
+import { getFilmLut, type FilmLut } from './spectral/lut.ts';
+import type { NegativeId } from './spectral/spectral.ts';
 
 const F = Math.fround;
 
@@ -51,7 +56,18 @@ export const FILM_STOCKS = [
   'Desert Epic Negative',
   'Green Cyber Print Negative',
   'Gritty Night 500T',
+  'Vision3 50D 5203 on 2383 (data)',
+  'Vision3 500T 5219 on 2383 (data)',
 ] as const;
+
+/**
+ * Stocks that run on the data based core: a 3D LUT baked from the spectral
+ * simulation of the Kodak data sheets (spectral/), negative and 2383 print in
+ * one. The parametric curves, colour model and print presets are bypassed.
+ */
+export const FILM_DATA_STOCKS: Record<number, NegativeId> = { 16: '5203', 17: '5219' };
+/** Base Contrast above 1 adds the film's own contrast; at this value all of it. */
+export const FILM_DATA_FULL_CONTRAST = 1.6;
 
 export const FILM_PRINTS = [
   'No Print / Manual',
@@ -133,6 +149,9 @@ const STOCK_TABLE: number[][] = [
   [1.06, 1.0, 0.18, 0.4, 0.5, 0.03, -0.006, -0.012, 0.36, 0.2, 0.2, 0.0, 0.0, 0.04],
   [1.08, 0.95, 0.2, 0.4, 0.48, -0.012, 0.02, -0.008, 0.3, 0.1, 0.22, 0.15, 0.0, 0.0],
   [1.1, 1.0, 0.32, 0.5, 0.6, 0.012, 0.0, 0.004, 0.34, 0.36, 0.6, 0.12, 0.0, 0.0],
+  // Data stocks: tone and colour come from the LUT, only the texture fields are used.
+  [1.0, 1.0, 0.0, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0, 0.06, 0.08, 0.0, 0.0, 0.0],
+  [1.0, 1.0, 0.0, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0, 0.3, 0.4, 0.0, 0.0, 0.0],
 ];
 
 // v3 print table. Fields: see FILM_PRINT_FIELDS (contrast/saturation factors,
@@ -232,10 +251,13 @@ export type FilmControls = {
   adjustmentLayerGuard: boolean;
 };
 
-/** v3 defaults, in OFX descriptor order (61 params). Tuned to look right on generated footage untouched. */
+/**
+ * v3 defaults, in OFX descriptor order (61 params): the "IMAX 65mm - Natural" look for generated footage,
+ * Vision3 50D on 2383 from the data core on the tonal scale of the picture, neutral greys, a touch of warmth, very fine grain.
+ */
 export const FILM_DEFAULT_CONTROLS: FilmControls = {
   inputSpace: 1,
-  stockPreset: 8,
+  stockPreset: 16,
   printPreset: 6,
   processMode: 0,
   exposure: 0,
@@ -245,11 +267,11 @@ export const FILM_DEFAULT_CONTROLS: FilmControls = {
   developerContrast: 0,
   developerGamma: 0,
   colorSeparation: 0.3,
-  colorBoost: 0.1,
+  colorBoost: 0,
   saturation: 1,
   subtractiveColor: 0.3,
   interlayer: 0.35,
-  neutralizeCurves: 0,
+  neutralizeCurves: 1,
   bleachBypass: 0,
   filmCompression: 0.5,
   compressionWhitePoint: 1,
@@ -260,28 +282,28 @@ export const FILM_DEFAULT_CONTROLS: FilmControls = {
   printerCyan: 0,
   printerMagenta: 0,
   printerYellow: 0,
-  temperature: 0,
+  temperature: 0.12,
   tint: 0,
   highlightRolloff: 0.5,
   blackLift: 0,
-  halationProfile: 3,
-  halation: 0.12,
+  halationProfile: 4,
+  halation: 0.08,
   halationLocal: 0.7,
   halationGlobal: 0.25,
   halationRedShift: 0.72,
-  bloomProfile: 3,
-  bloom: 0.05,
+  bloomProfile: 4,
+  bloom: 0.04,
   bloomThreshold: 0.78,
   bloomSpread: 0.42,
-  grainProfile: 4,
-  grain: 0.16,
+  grainProfile: 5,
+  grain: 0.12,
   grainSize: 0.85,
-  grainMode: 0,
+  grainMode: 1,
   grainShadows: 0.8,
   grainMidtones: 1,
   grainHighlights: 0.45,
   grainChroma: 0.25,
-  filmResolution: 0.7,
+  filmResolution: 1,
   gateWeave: 0,
   dust: 0,
   scratches: 0,
@@ -369,6 +391,13 @@ export type PreparedFilm = {
   exposureGain: number;
   colorStage: boolean;
   textureStage: boolean;
+
+  /**
+   * Data based core (null for the parametric stocks): the baked LUT and how
+   * much of the film's own contrast is laid over the picture (0 = the tonal
+   * scale of the source stays, 1 = full negative + print contrast).
+   */
+  lut: (Pick<FilmLut, 'key' | 'size' | 'data' | 'top' | 'greyStops' | 'toneTable'> & { tone: number }) | null;
 
   // Characteristic curve (stops around mid grey).
   /** Slope above / below mid grey (shadows get a gentler slope so dark scenes keep their level). */
@@ -481,7 +510,9 @@ const GRAIN_MODE_WEIGHTS = [[0.62, 0.3, 0.08], [0.8, 0.17, 0.03], [0.34, 0.4, 0.
 export function prepareFilm(frame: { width: number; height: number; frameIndex: number }, controls: FilmControls): PreparedFilm {
   const c = controls;
   const stock = stockForPreset(c.stockPreset);
-  const print = printForPreset(c.printPreset);
+  const dataNegative = FILM_DATA_STOCKS[c.stockPreset];
+  // The data stocks carry their print (2383) in the LUT.
+  const print = printForPreset(dataNegative ? 0 : c.printPreset);
   const frameIndex = Math.trunc(frame.frameIndex);
   const height = Math.max(1, frame.height);
 
@@ -567,10 +598,26 @@ export function prepareFilm(frame: { width: number; height: number; frameIndex: 
   for (let i = 0; i < 24; i += 1) grainOffsets.push(hashU(i, 91, grainSeed) * 64);
   const grainChroma = mode === 3 || stock.monochrome > 0.5 ? 0 : clamp01(c.grainChroma);
 
+  let lut: PreparedFilm['lut'] = null;
+  if (dataNegative) {
+    const baked = getFilmLut(dataNegative, c.neutralizeCurves);
+    const own = c.contrast * (1 + clamp(c.developerContrast, -1, 1) * 0.25) * (1 + clamp(c.pushPull, -2, 2) * 0.06);
+    lut = {
+      key: baked.key,
+      size: baked.size,
+      data: baked.data,
+      top: baked.top,
+      greyStops: baked.greyStops,
+      toneTable: baked.toneTable,
+      tone: clamp((own - 1) / (FILM_DATA_FULL_CONTRAST - 1), -0.5, 1.5),
+    };
+  }
+
   return {
     controls: c,
     stock,
     print,
+    lut,
     frameIndex,
     height,
     weaveX,

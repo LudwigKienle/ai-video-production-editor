@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { decodeTransfer, encodeTransfer, grainField, grainLayers, renderFilmEmulationCpu, type FloatImage } from './cpu.ts';
 import { FILM_EMULATION } from './index.ts';
 import {
+  FILM_DATA_STOCKS,
   FILM_DEFAULT_CONTROLS,
   FILM_MID_GREY,
   FILM_PRINTS,
@@ -17,7 +18,7 @@ import {
   toneLinear,
   toneStops,
 } from './model.ts';
-import { FILM_EMULATION_PARITY, parseFilmCases } from './parity.ts';
+import { FILM_EMULATION_DATA_PARITY, FILM_EMULATION_PARITY, parseFilmCases } from './parity.ts';
 
 /** The five looks that have to work untouched on generated footage. */
 const LOOKS = ['kodak-2383-print', 'portra-35mm-grain', 'fuji-eterna', 'night-500t', 'ai-realism-subtle'];
@@ -53,9 +54,10 @@ const NO_TEXTURE = { grain: 0, halation: 0, bloom: 0 };
 // ---------------------------------------------------------------------------
 // Descriptor
 
-test('Film Emulation keeps the 61 OFX parameter ids, 16 stocks and 9 prints', () => {
+test('Film Emulation keeps the 61 OFX parameter ids, 16 parametric + 2 data stocks and 9 prints', () => {
   assert.equal(FILM_EMULATION.params.length, 61);
-  assert.equal(FILM_STOCKS.length, 16);
+  assert.equal(FILM_STOCKS.length, 18);
+  assert.deepEqual(Object.keys(FILM_DATA_STOCKS), ['16', '17']);
   assert.equal(FILM_PRINTS.length, 9);
   assert.equal(FILM_EMULATION.ofxIdentifier, 'com.buckswood.film.emulation');
   const groups = new Set(FILM_EMULATION.groups?.map((group) => group.id));
@@ -440,6 +442,89 @@ test('texture only leaves colour and tone alone', () => {
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__');
 const golden = (name: string) => new Float32Array(readFileSync(join(fixtures, `${name}.f32`)).buffer.slice(0));
+
+// ---------------------------------------------------------------------------
+// Data core (3D LUT from the spectral simulation of the Kodak data sheets)
+
+const DATA_CLEAN = { ...NO_TEXTURE, temperature: 0 };
+const flat = (value: number, params: Record<string, unknown>) => {
+  const out = render(frame(8, 8, () => [value, value, value]), params);
+  return [out.data[0], out.data[1], out.data[2]];
+};
+
+test('the defaults are the IMAX 65mm - Natural preset on the data core', () => {
+  const imax = preset('imax-65mm-natural');
+  for (const [key, value] of Object.entries(imax)) assert.equal((FILM_DEFAULT_CONTROLS as Record<string, unknown>)[key], value, key);
+  assert.equal(FILM_DATA_STOCKS[FILM_DEFAULT_CONTROLS.stockPreset], '5203');
+  const s = state({});
+  assert.ok(s.lut && s.lut.size === 33 && s.lut.data.length === 33 ** 3 * 3);
+  assert.equal(s.lut.tone, 0, 'the tonal scale of the source stays');
+  assert.ok(Math.abs(state({ contrast: 1.6 }).lut!.tone - 1) < 1e-6);
+  assert.equal(state({ stockPreset: 3 }).lut, null);
+});
+
+for (const stockPreset of [16, 17]) {
+  test(`data stock ${stockPreset}: at Base Contrast 1 no grey moves, black stays black, white stays white`, () => {
+    for (const value of [0, 0.03, 0.1, 0.25, 0.4, 0.4897, 0.7, 0.9, 1]) {
+      const out = flat(value, { ...DATA_CLEAN, stockPreset, contrast: 1 });
+      for (const v of out) assert.ok(Math.abs(v - value) < 0.004, `${value} -> ${out}`);
+    }
+  });
+
+  test(`data stock ${stockPreset}: Base Contrast lays the film contrast around a fixed 18 % grey`, () => {
+    const grey = 0.4897;
+    for (const contrast of [0.8, 1.07, 1.3, 1.6]) {
+      const out = flat(grey, { ...DATA_CLEAN, stockPreset, contrast });
+      for (const v of out) assert.ok(Math.abs(v - grey) < 0.006, `contrast ${contrast}: grey ${out}`);
+    }
+    const shadow = (contrast: number) => flat(0.2, { ...DATA_CLEAN, stockPreset, contrast })[1];
+    const light = (contrast: number) => flat(0.8, { ...DATA_CLEAN, stockPreset, contrast })[1];
+    assert.ok(shadow(1.6) < shadow(1.3) && shadow(1.3) < shadow(1) && shadow(1) < shadow(0.8), 'shadows get denser with contrast');
+    assert.ok(light(1.6) > light(1) && light(1.6) < 1, 'lights rise, white does not clip');
+  });
+
+  test(`data stock ${stockPreset}: Neutralize Curves 0 shows the print crossover (warm lights), 1 removes it`, () => {
+    const asIs = flat(0.85, { ...DATA_CLEAN, stockPreset, contrast: 1, neutralizeCurves: 0 });
+    assert.ok(asIs[0] > asIs[1] + 0.004 && asIs[1] > asIs[2] + 0.004, `${asIs}`);
+    const neutral = flat(0.85, { ...DATA_CLEAN, stockPreset, contrast: 1, neutralizeCurves: 1 });
+    assert.ok(Math.abs(neutral[0] - neutral[2]) < 0.003, `${neutral}`);
+  });
+
+  test(`data stock ${stockPreset}: temperature warms, printer lights and exposure act on the exposure`, () => {
+    const warm = flat(0.5, { ...DATA_CLEAN, stockPreset, temperature: 0.5 });
+    assert.ok(warm[0] > warm[1] && warm[1] > warm[2], `${warm}`);
+    const brighter = flat(0.5, { ...DATA_CLEAN, stockPreset, exposure: 1 });
+    assert.ok(brighter[1] > 0.6 && brighter[1] < 0.75, `${brighter}`);
+  });
+}
+
+test('the film pass asks for the baked LUT as a texture (a placeholder for parametric stocks)', () => {
+  const film = FILM_EMULATION.passes.find((pass) => pass.id === 'film');
+  assert.ok(film?.textures);
+  const context = { width: 1920, height: 1080, frameIndex: 0 } as Parameters<NonNullable<typeof film.textures>>[1];
+  const [data] = film.textures({}, context);
+  assert.equal(data.uniform, 't_filmLut');
+  assert.equal(data.width, 33 * 33);
+  assert.equal(data.height, 99);
+  assert.equal(data.build().length, data.width * data.height);
+  assert.match(data.key, /^film-lut:5203:n1:s33$/);
+  const half = film.textures({ stockPreset: 17, neutralizeCurves: 0.4 }, context)[0];
+  assert.equal(half.key, 'film-lut:5219:n0.5:s33');
+  const none = film.textures({ stockPreset: 2 }, context)[0];
+  assert.deepEqual([none.width, none.height, none.key], [1, 1, 'film-lut:none']);
+  assert.match(film.fragment, /uniform sampler2D t_filmLut;/);
+  assert.match(film.fragment, /const int FE_LUT = 33;/);
+  const uniforms = film.uniforms!({}, context);
+  assert.equal(uniforms.fe_lutOn, true);
+  assert.equal((uniforms.fe_toneTable as Float32Array).length, 57);
+});
+
+test('every data core parity case renders finite values', () => {
+  for (const { name, params, frameIndex } of FILM_EMULATION_DATA_PARITY.cases) {
+    const out = FILM_EMULATION_DATA_PARITY.cpu(FILM_EMULATION_DATA_PARITY.image(), params, frameIndex);
+    for (let i = 0; i < out.data.length; i += 1) assert.ok(Number.isFinite(out.data[i]) && out.data[i] >= 0, `${name}: component ${i} = ${out.data[i]}`);
+  }
+});
 
 test('Film Emulation parity cases mirror __fixtures__/cases.txt', () => {
   assert.deepEqual(FILM_EMULATION_PARITY.cases, parseFilmCases(readFileSync(join(fixtures, 'cases.txt'), 'utf8')));

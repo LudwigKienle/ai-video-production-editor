@@ -6,6 +6,7 @@
  * Images are RGBA float32, row 0 = bottom (OFX convention).
  */
 import { FILM_MID_GREY, hashU, toneStops, type PreparedFilm } from './model.ts';
+import { filmCoordinate, sampleFilmLut } from './spectral/lut.ts';
 
 export type FloatImage = { width: number; height: number; data: Float32Array };
 
@@ -243,6 +244,8 @@ export function filmColor(scene: ArrayLike<number>, grain: ArrayLike<number>, sk
     return [0, 1, 2].map((c) => FILM_MID_GREY * Math.pow(2, u[c] + grain[c] * tone)) as Rgb;
   }
 
+  if (state.lut) return finishColor(filmLutColor(u, lumaStops, grain, tone, state), skin, state);
+
   // Dye crosstalk / inter-layer effects: scale the layer differences around the
   // (neutral preserving) mean. Already saturated colours get less, highlights
   // get some back so the shoulder does not wash neon out.
@@ -274,6 +277,23 @@ export function filmColor(scene: ArrayLike<number>, grain: ArrayLike<number>, sk
     out[c] = FILM_MID_GREY * Math.pow(2, toneStops(stops, c, state));
   }
 
+  return finishColor(out, skin, state);
+}
+
+/**
+ * Data based core: printer lights, developer shift and grain act on the
+ * exposure (stops), then the baked negative + print LUT gives the picture.
+ */
+function filmLutColor(u: Rgb, lumaStops: number, grain: ArrayLike<number>, tone: number, state: PreparedFilm): Rgb {
+  const lut = state.lut!;
+  const shift = state.midShift * Math.exp(-lumaStops * lumaStops * 0.08);
+  const coordinate: Rgb = [0, 0, 0];
+  for (let c = 0; c < 3; c += 1) coordinate[c] = filmCoordinate(lut, u[c] + shift + grain[c] * tone + state.lights[c], lut.tone);
+  return sampleFilmLut(lut, coordinate);
+}
+
+/** Saturation, vibrance, retained silver, monochrome and the expand controls: the same for both cores. */
+function finishColor(out: Rgb, skin: number, state: PreparedFilm): Rgb {
   const y = luma(out);
   const top = Math.max(out[0], out[1], out[2]);
   const level = (top - Math.min(out[0], out[1], out[2])) / Math.max(top, 0.0001);

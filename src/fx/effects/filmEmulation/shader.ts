@@ -1,5 +1,6 @@
-import type { FxUniforms } from '../../types.ts';
+import type { FxTextureRequest, FxUniforms } from '../../types.ts';
 import { FILM_GAMMA_KNEE, FILM_GAMMA_WIDTH, type PreparedFilm } from './model.ts';
+import { LUT_SIZE, TONE_TABLE_MIN, TONE_TABLE_SIZE, TONE_TABLE_STEP, packFilmLut } from './spectral/lut.ts';
 
 /**
  * GLSL port of Film Emulation v3 (cpu.ts is the reference; statement order
@@ -129,6 +130,12 @@ uniform vec3 fe_grainTone;
 uniform int fe_grainSeed;
 uniform int fe_frameIndex;
 uniform float fe_grainOffsets[24];
+uniform bool fe_lutOn;
+uniform float fe_lutTone;
+uniform float fe_lutGrey;
+uniform float fe_lutTop;
+uniform float fe_toneTable[${TONE_TABLE_SIZE}];
+uniform sampler2D t_filmLut;
 
 float fe_log2(float v) { return log2(max(0.000001, v)); }
 
@@ -226,6 +233,62 @@ float fe_toneStops(float u, float white, float black) {
   return -black * fe_softSat(-v / black, fe_toeP);
 }
 
+// --- Data based core: 3D LUT baked from the spectral film chain (spectral/lut.ts) ---
+const int FE_LUT = ${LUT_SIZE};
+
+// Scene stops -> LUT coordinate on the neutral scale of the film.
+float fe_toneCoordinate(float stops) {
+  float f = clamp((stops - (${TONE_TABLE_MIN.toFixed(1)})) / ${TONE_TABLE_STEP.toFixed(2)}, 0.0, ${(TONE_TABLE_SIZE - 1).toFixed(1)});
+  int i = min(${TONE_TABLE_SIZE - 2}, int(floor(f)));
+  return mix(fe_toneTable[i], fe_toneTable[i + 1], f - float(i));
+}
+
+// Tone 0 keeps the tonal scale of the source (the coordinate is its own code value), 1 exposes the film with it.
+float fe_filmCoordinate(float stops) {
+  float keep = pow(0.18 * exp2(stops), 1.0 / 2.4);
+  float film = fe_toneCoordinate(stops + fe_lutGrey);
+  return clamp(keep + (film - keep) * fe_lutTone, 0.0, fe_lutTop);
+}
+
+// The LUT is a single channel texture: texel (r + N g, b + N channel).
+vec3 fe_lutNode(ivec3 n) {
+  int x = n.r + FE_LUT * n.g;
+  return vec3(
+    texelFetch(t_filmLut, ivec2(x, n.b), 0).r,
+    texelFetch(t_filmLut, ivec2(x, n.b + FE_LUT), 0).r,
+    texelFetch(t_filmLut, ivec2(x, n.b + 2 * FE_LUT), 0).r);
+}
+
+// Tetrahedral lookup (a neutral only reads the two nodes on the grey diagonal). Nodes hold signed gamma 2.4 values.
+vec3 fe_lutSample(vec3 coordinate) {
+  float last = float(FE_LUT - 1);
+  vec3 p = clamp(coordinate * (last / fe_lutTop), 0.0, last);
+  vec3 cell = min(floor(p), vec3(last - 1.0));
+  vec3 f = p - cell;
+  ivec3 base = ivec3(cell);
+  ivec3 o;
+  if (f.r >= f.g) {
+    if (f.g >= f.b) o = ivec3(0, 1, 2);
+    else if (f.r >= f.b) o = ivec3(0, 2, 1);
+    else o = ivec3(2, 0, 1);
+  } else {
+    if (f.r >= f.b) o = ivec3(1, 0, 2);
+    else if (f.g >= f.b) o = ivec3(1, 2, 0);
+    else o = ivec3(2, 1, 0);
+  }
+  ivec3 step1 = ivec3(0);
+  step1[o.x] = 1;
+  ivec3 step2 = step1;
+  step2[o.y] = 1;
+  float fa = f[o.x];
+  float fb = f[o.y];
+  float fc = f[o.z];
+  vec3 v = (1.0 - fa) * fe_lutNode(base) + (fa - fb) * fe_lutNode(base + step1) + (fb - fc) * fe_lutNode(base + step2) + fc * fe_lutNode(base + ivec3(1));
+  return pow(max(v, vec3(0.0)), vec3(2.4));
+}
+
+vec3 fe_finishColor(vec3 result, float skin);
+
 vec3 fe_filmColor(vec3 scene, vec3 grain, float skin) {
   vec3 u = log2(max(scene, vec3(0.000001)) / 0.18);
   float lumaStops = log2(max(fe_luma(scene), 0.000001) / 0.18);
@@ -234,6 +297,12 @@ vec3 fe_filmColor(vec3 scene, vec3 grain, float skin) {
   float tone = fe_grainTone.x * shadow + fe_grainTone.y * fe_clamp01(1.0 - shadow - high) + fe_grainTone.z * high;
 
   if (!fe_colorStage) return 0.18 * exp2(u + grain * tone);
+
+  if (fe_lutOn) {
+    vec3 exposure = u + vec3(fe_midShift * exp(-lumaStops * lumaStops * 0.08)) + grain * tone + fe_lights;
+    vec3 coordinate = vec3(fe_filmCoordinate(exposure.r), fe_filmCoordinate(exposure.g), fe_filmCoordinate(exposure.b));
+    return fe_finishColor(fe_lutSample(coordinate), skin);
+  }
 
   float mean = dot(u, vec3(0.30, 0.55, 0.15));
   float hi = max(u.r, max(u.g, u.b));
@@ -257,7 +326,10 @@ vec3 fe_filmColor(vec3 scene, vec3 grain, float skin) {
     fe_toneStops(stops.r, fe_white.r, fe_black.r),
     fe_toneStops(stops.g, fe_white.g, fe_black.g),
     fe_toneStops(stops.b, fe_white.b, fe_black.b)));
+  return fe_finishColor(result, skin);
+}
 
+vec3 fe_finishColor(vec3 result, float skin) {
   float y = fe_luma(result);
   float top = max(result.r, max(result.g, result.b));
   float level = (top - min(result.r, min(result.g, result.b))) / max(top, 0.0001);
@@ -425,15 +497,36 @@ function filmUniforms(state: PreparedFilm): FxUniforms {
     fe_grainSeed: state.grainSeed,
     fe_frameIndex: state.frameIndex,
     fe_grainOffsets: state.grainOffsets,
+    fe_lutOn: state.lut !== null,
+    fe_lutTone: state.lut?.tone ?? 0,
+    fe_lutGrey: state.lut?.greyStops ?? 0,
+    fe_lutTop: state.lut?.top ?? 1,
+    fe_toneTable: state.lut?.toneTable ?? NO_TONE_TABLE,
   };
 }
 
-export type FilmPass = { id: string; fragment: string; inputs?: string[]; uniforms: (state: PreparedFilm) => FxUniforms };
+const NO_TONE_TABLE = new Float32Array(TONE_TABLE_SIZE);
+const NO_LUT = new Float32Array(1);
+
+/** The baked film LUT of the data stocks (a 1 x 1 placeholder for the parametric ones). */
+function filmTextures(state: PreparedFilm): FxTextureRequest[] {
+  const lut = state.lut;
+  if (!lut) return [{ uniform: 't_filmLut', key: 'film-lut:none', width: 1, height: 1, build: () => NO_LUT }];
+  return [{ uniform: 't_filmLut', key: lut.key, width: lut.size * lut.size, height: lut.size * 3, build: () => packFilmLut(lut).data }];
+}
+
+export type FilmPass = {
+  id: string;
+  fragment: string;
+  inputs?: string[];
+  uniforms: (state: PreparedFilm) => FxUniforms;
+  textures?: (state: PreparedFilm) => FxTextureRequest[];
+};
 
 export const FILM_EMULATION_PASSES: FilmPass[] = [
   { id: 'haloH', fragment: blurFragment(true, true), uniforms: (state) => opticsUniforms(state, state.sigmaCore) },
   { id: 'haloV', fragment: blurFragment(false, false), uniforms: (state) => opticsUniforms(state, state.sigmaCore) },
   { id: 'wideH', fragment: blurFragment(false, true), uniforms: (state) => opticsUniforms(state, state.sigmaWide) },
   { id: 'wideV', fragment: blurFragment(false, false), uniforms: (state) => opticsUniforms(state, state.sigmaWide) },
-  { id: 'film', fragment: FILM_FRAGMENT, inputs: ['haloV', 'wideV'], uniforms: filmUniforms },
+  { id: 'film', fragment: FILM_FRAGMENT, inputs: ['haloV', 'wideV'], uniforms: filmUniforms, textures: filmTextures },
 ];

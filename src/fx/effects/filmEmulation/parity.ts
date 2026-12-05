@@ -8,6 +8,12 @@
  * the tests check the CPU reference against those frames. `__fixtures__/cases.txt`
  * is FILM_EMULATION_CASES_TEXT verbatim (the tests check that too).
  *
+ * The cases are written against the defaults of the v3.0 core (PARITY_BASE),
+ * which the C++ port keeps; the effect's own defaults have since moved to the
+ * data core (Vision3 50D on 2383 as a baked LUT). That core has no C++
+ * counterpart: its cases (FILM_EMULATION_DATA_PARITY) are only compared
+ * between WebGL and the CPU reference on the lab page.
+ *
  * Known: `halation-extreme` lands just above the lab's 2 % limit in two deep
  * shadow pixels (the blur passes are half-float targets; with every halation
  * control at 1 that rounding is amplified in the toe). All other cases agree.
@@ -61,16 +67,44 @@ view-halation viewMode=2 halation=0.6 bloom=0.4 inputSpace=7
 view-density viewMode=3 stockPreset=15 printPreset=7
 `;
 
+/** Cases for the data core (WebGL against the CPU reference; no C++ frames). */
+export const FILM_EMULATION_DATA_CASES_TEXT = `data-defaults
+data-500t stockPreset=17 contrast=1.2 neutralizeCurves=0.5 grainProfile=3 grainMode=0 grain=0.22 halationProfile=3 halation=0.14 frameIndex=3
+data-full-contrast stockPreset=16 contrast=1.6 neutralizeCurves=0 temperature=-0.4 tint=0.3 printerCyan=0.3 frameIndex=2
+data-flat stockPreset=17 contrast=0.8 developerGamma=0.5 saturation=1.3 colorBoost=0.5 bleachBypass=0.3
+data-linear inputSpace=2 stockPreset=16 exposure=1 contrast=1.3 frameIndex=4
+data-logc3 inputSpace=4 stockPreset=17 contrast=1.6 neutralizeCurves=0.25 expandBlackPoint=0.5 expandWhitePoint=0.5
+data-color-only processMode=1 stockPreset=16
+data-no-grain stockPreset=16 grain=0 halation=0 bloom=0 pushPull=1
+`;
+
+/** The v3.0 defaults the C++ core renders the cases with (only the values that differ from today's defaults). */
+export const PARITY_BASE: Record<string, number> = {
+  stockPreset: 8,
+  contrast: 1,
+  colorBoost: 0.1,
+  neutralizeCurves: 0,
+  temperature: 0,
+  halationProfile: 3,
+  halation: 0.12,
+  bloomProfile: 3,
+  bloom: 0.05,
+  grainProfile: 4,
+  grainMode: 0,
+  grain: 0.16,
+  filmResolution: 0.7,
+};
+
 export type FilmParityCase = { name: string; params: Record<string, number>; frameIndex: number };
 
-export function parseFilmCases(text: string): FilmParityCase[] {
+export function parseFilmCases(text: string, base: Record<string, number> = PARITY_BASE): FilmParityCase[] {
   return text
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'))
     .map((line) => {
       const [name, ...pairs] = line.split(/\s+/);
-      const params: Record<string, number> = {};
+      const params: Record<string, number> = { ...base };
       let frameIndex = 0;
       for (const pair of pairs) {
         const [key, value] = pair.split('=');
@@ -81,14 +115,25 @@ export function parseFilmCases(text: string): FilmParityCase[] {
     });
 }
 
+const cpu = (source: FloatImage, params: Record<string, unknown>, frameIndex: number): FloatImage => {
+  const state = prepareFilm({ width: source.width, height: source.height, frameIndex }, controlsFromParams(params));
+  return renderFilmEmulationCpu(source, state);
+};
+
+export const FILM_EMULATION_DATA_PARITY = {
+  effectId: 'buckswood-post-plugins.film-emulation',
+  width: W,
+  height: H,
+  image,
+  cases: parseFilmCases(FILM_EMULATION_DATA_CASES_TEXT, {}),
+  cpu,
+};
+
 export const FILM_EMULATION_PARITY = {
   effectId: 'buckswood-post-plugins.film-emulation',
   width: W,
   height: H,
   image,
   cases: parseFilmCases(FILM_EMULATION_CASES_TEXT),
-  cpu(source: FloatImage, params: Record<string, unknown>, frameIndex: number): FloatImage {
-    const state = prepareFilm({ width: source.width, height: source.height, frameIndex }, controlsFromParams(params));
-    return renderFilmEmulationCpu(source, state);
-  },
+  cpu,
 };
