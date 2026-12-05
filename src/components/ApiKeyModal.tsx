@@ -12,6 +12,7 @@ import StudioConnectPanel from './StudioConnectPanel';
 import SplashSettingsSection from '../splash/SplashSettingsSection';
 import Library3dSettingsSection from '../setdesign/libraries/Library3dSettingsSection';
 import { MACHGEN_API_KEY_STORAGE_KEY } from '../services/machgenService';
+import { SANDAI_API_KEY_STORAGE_KEY, WAVESPEED_API_KEY_STORAGE_KEY } from '../services/magi2Service';
 import { BYTEPLUS_API_KEY_STORAGE_KEY, getByteDanceProviderPreference, setByteDanceProviderPreference, type ByteDanceProviderPreference } from '../services/byteplusService';
 import { HIGGSFIELD_API_KEY_STORAGE_KEY, getVideoProviderPreference, setVideoProviderPreference, type VideoProviderPreference } from '../services/higgsfieldService';
 
@@ -72,6 +73,10 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
     const [byteDanceProvider, setByteDanceProvider] = useState<ByteDanceProviderPreference>(() => getByteDanceProviderPreference());
     const [machgenKey, setMachgenKey] = useState('');
     const [machgenSaved, setMachgenSaved] = useState(false);
+    const [sandaiKey, setSandaiKey] = useState('');
+    const [sandaiSaved, setSandaiSaved] = useState(false);
+    const [wavespeedKey, setWavespeedKey] = useState('');
+    const [wavespeedSaved, setWavespeedSaved] = useState(false);
     const [videoProvider, setVideoProvider] = useState<VideoProviderPreference>(() => getVideoProviderPreference());
     const [dropboxClientId, setDropboxClientId] = useState('');
     const [googleDriveClientId, setGoogleDriveClientId] = useState('');
@@ -174,6 +179,10 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             setMachgenKey(storedMachgen);
             setMachgenSaved(true);
         }
+        const storedSandai = localStorage.getItem(SANDAI_API_KEY_STORAGE_KEY);
+        if (storedSandai) { setSandaiKey(storedSandai); setSandaiSaved(true); }
+        const storedWavespeed = localStorage.getItem(WAVESPEED_API_KEY_STORAGE_KEY);
+        if (storedWavespeed) { setWavespeedKey(storedWavespeed); setWavespeedSaved(true); }
         if (storedDropboxClient) {
             setDropboxClientId(storedDropboxClient);
             setDropboxSaved(true);
@@ -362,6 +371,10 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             localStorage.removeItem(MACHGEN_API_KEY_STORAGE_KEY);
             setMachgenSaved(false);
         }
+        for (const [storageKey, value, setSaved] of [[SANDAI_API_KEY_STORAGE_KEY, sandaiKey, setSandaiSaved], [WAVESPEED_API_KEY_STORAGE_KEY, wavespeedKey, setWavespeedSaved]] as const) {
+            if (value.trim()) { localStorage.setItem(storageKey, value.trim()); setSaved(true); }
+            else { localStorage.removeItem(storageKey); setSaved(false); }
+        }
 
         if (unsplashKey.trim()) {
             localStorage.setItem(UNSPLASH_ACCESS_KEY_STORAGE_KEY, unsplashKey.trim());
@@ -447,6 +460,8 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
         { id: 'higgsfield', label: 'Higgsfield', value: higgsfieldKey, setValue: setHiggsfieldKey, saved: higgsfieldSaved, setSaved: setHiggsfieldSaved, placeholder: 'KEY_ID:KEY_SECRET', usedFor: 'Soul / Soul Cinema / DoP, and a second host for Kling 3, MiniMax, Wan 3, LTX 2.5, PixVerse.', href: 'https://console.higgsfield.ai', hrefLabel: 'console.higgsfield.ai' },
         { id: 'byteplus', label: 'BytePlus ModelArk', value: byteplusKey, setValue: setByteplusKey, saved: byteplusSaved, setSaved: setByteplusSaved, placeholder: 'ModelArk API key', usedFor: 'ByteDance\'s own API for Seedream 5.5 / 5.0 Pro and Seedance 2.5, including Seedance in 4K. Activate each model once in the ModelArk console.', href: 'https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey', hrefLabel: 'ai.byteplus.com' },
         { id: 'machgen', label: 'MachGen', value: machgenKey, setValue: setMachgenKey, saved: machgenSaved, setSaved: setMachgenSaved, placeholder: 'MGA_<key_id>:<secret>', usedFor: 'MiniMax H3 Turbo (fast, cheap video with audio), MiniMax H3, LTX-2.3 Pro, Vidu Q3 Turbo, Wan 2.2, FLUX.2 dev, HiDream O1.', href: 'https://www.machgen.ai/profile/api-keys', hrefLabel: 'machgen.ai' },
+        { id: 'sandai', label: 'Sand AI (MAGI-2)', value: sandaiKey, setValue: setSandaiKey, saved: sandaiSaved, setSaved: setSandaiSaved, placeholder: 'Sand AI API key', usedFor: 'MAGI-2 video from the official API: 1080p, 4–30 s, start frame or a motion/clay reference video. $0.08 per second.', href: 'https://platform.sand.ai', hrefLabel: 'platform.sand.ai' },
+        { id: 'wavespeed', label: 'WaveSpeedAI', value: wavespeedKey, setValue: setWavespeedKey, saved: wavespeedSaved, setSaved: setWavespeedSaved, placeholder: 'WaveSpeed API key', usedFor: 'Second host for MAGI-2 (listed there as "MAGI-2 Preview"): image-to-video and reference-to-video. $0.08 per second.', href: 'https://wavespeed.ai/accesskey', hrefLabel: 'wavespeed.ai' },
         { id: 'unsplash', label: 'Unsplash', value: unsplashKey, setValue: setUnsplashKey, saved: unsplashSaved, setSaved: setUnsplashSaved, placeholder: 'Unsplash Access Key', usedFor: 'Stock library search. Access Key only, never the Secret Key.', href: 'https://unsplash.com/developers', hrefLabel: 'unsplash.com/developers' },
     ];
     const connectedCount = providers.filter((row) => row.value.trim()).length;

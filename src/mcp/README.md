@@ -19,7 +19,8 @@ color and colour AI, photo and photo AI (selection, paint, generative fill,
 Shot-Matcher), image and video generation, live generation, storyboard and
 Burst Frame, review and analysis, avatars, sound and sound media, Fusion /
 After Effects views and AI compositing, node graphs, set design and its 3D
-library, scene map, previs, world, upscale, media, export, workspace and
+library, set design animation (`setdesign_anim_*`: keyframes, F-curve
+interpolation and handles, easing, playhead and playback), scene map, previs, world, upscale, media, export, workspace and
 splash. `studio_screenshot` captures any page, several pages, a single UI
 element or a region, so an agent can check its own changes.
 
