@@ -1,42 +1,28 @@
 /**
- * CPU reference of Film Emulation v2.1 (same math as shader.ts and
- * `FilmEmulationCore::processPixel`, single-frame path). Used by tests and as
- * a fallback where WebGL2 is unavailable.
+ * CPU reference of Film Emulation v3 (same maths as shader.ts). Used by the
+ * tests, the still renderer (scripts/film-emulation-stills.mts) and as the
+ * GPU parity reference on the FX lab page.
  *
  * Images are RGBA float32, row 0 = bottom (OFX convention).
  */
-import { hash32, type FilmControls, type PreparedFilm } from './model.ts';
+import { FILM_MID_GREY, hashU, toneStops, type PreparedFilm } from './model.ts';
 
 export type FloatImage = { width: number; height: number; data: Float32Array };
 
 type Px = [number, number, number, number];
+type Rgb = [number, number, number];
 
-const F = Math.fround;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const clamp01 = (v: number) => clamp(v, 0, 1);
-/** Core smoothstep (epsilon 0.0001 — not the engine's bw_smoothstep). */
 const smoothstep = (e0: number, e1: number, x: number) => {
   const t = clamp01((x - e0) / Math.max(0.0001, e1 - e0));
   return t * t * (3 - 2 * t);
 };
 const safePow = (v: number, e: number) => Math.pow(Math.max(0, v), e);
 const safeLog2 = (v: number) => Math.log2(Math.max(0.000001, v));
-const luma = (p: Px | number[]) => 0.2627 * p[0] + 0.678 * p[1] + 0.0593 * p[2];
-const mix = (a: Px, b: Px, t: number): Px => {
-  const u = 1 - t;
-  return [a[0] * u + b[0] * t, a[1] * u + b[1] * t, a[2] * u + b[2] * t, a[3] * u + b[3] * t];
-};
-const saturate = (p: Px, amount: number): Px => {
-  const y = luma(p);
-  return [y + (p[0] - y) * amount, y + (p[1] - y) * amount, y + (p[2] - y) * amount, p[3]];
-};
-const clampPixel = (p: Px): Px => [clamp(p[0], 0, 64), clamp(p[1], 0, 64), clamp(p[2], 0, 64), clamp01(p[3])];
+const luma = (p: ArrayLike<number>) => 0.2627 * p[0] + 0.678 * p[1] + 0.0593 * p[2];
 
-/**
- * Port of the OFX `FloatSampler` of BuckswoodFilmEmulationOFX.cpp: bilinear,
- * but transparent black for any position outside [0, w-1] x [0, h-1] (so gate
- * weave and halation taps see black beyond the frame edge, like the plugin).
- */
+/** Bilinear, transparent black outside the frame (gate weave sees black beyond the edge, like the OFX sampler). */
 export function makeSampler(image: FloatImage) {
   const { width, height, data } = image;
   return (x: number, y: number): Px => {
@@ -61,398 +47,323 @@ export function makeSampler(image: FloatImage) {
   };
 }
 
-function decodeTransfer(value: number, space: number): number {
+export function decodeTransfer(value: number, space: number): number {
   const v = clamp(value, 0, 64);
   switch (space) {
     case 2: return v;
-    case 3: return Math.pow(2, (v - 0.410557) * 7.5) * 0.18;
-    case 4: return Math.pow(2, (v - 0.391) * 6.65) * 0.18;
-    case 5: return Math.pow(2, (v - 0.278) * 7.85) * 0.18;
-    case 6: return Math.pow(2, (v - 0.405) * 7.05) * 0.18;
-    case 7: return Math.pow(2, (v - 0.38) * 6.45) * 0.18;
+    case 3: return Math.min(64, Math.pow(2, (v - 0.410557) * 7.5) * 0.18);
+    case 4: return Math.min(64, Math.pow(2, (v - 0.391) * 6.65) * 0.18);
+    case 5: return Math.min(64, Math.pow(2, (v - 0.278) * 7.85) * 0.18);
+    case 6: return Math.min(64, Math.pow(2, (v - 0.405) * 7.05) * 0.18);
+    case 7: return Math.min(64, Math.pow(2, (v - 0.38) * 6.45) * 0.18);
     default: return safePow(v, 2.4);
   }
 }
 
-function encodeTransfer(value: number, space: number): number {
+export function encodeTransfer(value: number, space: number): number {
   const v = Math.max(0, value);
+  let o: number;
   switch (space) {
-    case 2: return v;
-    case 3: return safeLog2(v / 0.18) / 7.5 + 0.410557;
-    case 4: return safeLog2(v / 0.18) / 6.65 + 0.391;
-    case 5: return safeLog2(v / 0.18) / 7.85 + 0.278;
-    case 6: return safeLog2(v / 0.18) / 7.05 + 0.405;
-    case 7: return safeLog2(v / 0.18) / 6.45 + 0.38;
-    default: return safePow(v, 1 / 2.4);
+    case 2: o = v; break;
+    case 3: o = safeLog2(v / 0.18) / 7.5 + 0.410557; break;
+    case 4: o = safeLog2(v / 0.18) / 6.65 + 0.391; break;
+    case 5: o = safeLog2(v / 0.18) / 7.85 + 0.278; break;
+    case 6: o = safeLog2(v / 0.18) / 7.05 + 0.405; break;
+    case 7: o = safeLog2(v / 0.18) / 6.45 + 0.38; break;
+    default: o = safePow(v, 1 / 2.4);
   }
+  return clamp(o, 0, space === 2 ? 64 : 1);
 }
 
-const decode = (p: Px, space: number): Px => [decodeTransfer(p[0], space), decodeTransfer(p[1], space), decodeTransfer(p[2], space), p[3]];
-const encode = (p: Px, space: number): Px => {
-  const hi = space === 2 ? 64 : 1;
-  return [clamp(encodeTransfer(p[0], space), 0, hi), clamp(encodeTransfer(p[1], space), 0, hi), clamp(encodeTransfer(p[2], space), 0, hi), p[3]];
-};
+/**
+ * Skin likelihood of a linear scene colour: an orange hue band (between red
+ * and yellow) of moderate saturation, judged on perceptual-ish (square root)
+ * values so it also holds under warm practical light.
+ */
+export function skinMask(p: ArrayLike<number>): number {
+  const r = Math.sqrt(Math.max(0, p[0]));
+  const g = Math.sqrt(Math.max(0, p[1]));
+  const b = Math.sqrt(Math.max(0, p[2]));
+  const warm = r - g;
+  const yellow = g - b;
+  if (warm <= 0 || yellow <= 0) return 0;
+  const hue = yellow / (warm + yellow);
+  const sat = (r - b) / Math.max(r, 0.0001);
+  const hueZone = smoothstep(0.16, 0.26, hue) * (1 - smoothstep(0.42, 0.52, hue));
+  const satZone = smoothstep(0.1, 0.2, sat) * (1 - smoothstep(0.6, 0.74, sat));
+  const y = luma(p);
+  const brightness = smoothstep(0.02, 0.09, y) * (1 - smoothstep(1.25, 2.2, y));
+  return clamp01(hueZone * satZone * brightness);
+}
 
-function filmCurve(p: Px, contrast: number, toe: number, shoulder: number, pivot: number): Px {
-  const logPivot = safeLog2(pivot);
-  const curve = (value: number) => {
-    let v = Math.max(0, value);
-    let logValue = safeLog2(v + 0.00001);
-    logValue = logPivot + (logValue - logPivot) * contrast;
-    v = Math.pow(2, logValue);
-    if (toe > 0.0001) {
-      const t = toe * 0.2;
-      v = (v * (1 + t)) / (1 + t / Math.max(v, 0.00001));
+// ---------------------------------------------------------------------------
+// Grain: three octaves of quintic value noise per field (0 = mono, 1..3 = dye layers).
+
+function valueNoise(x: number, y: number, cell: number, ox: number, oy: number, seed: number): number {
+  const qx = x / cell + ox;
+  const qy = y / cell + oy;
+  const ix = Math.floor(qx);
+  const iy = Math.floor(qy);
+  const fx = qx - ix;
+  const fy = qy - iy;
+  const wx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  const wy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+  const a = hashU(ix, iy, seed);
+  const b = hashU(ix + 1, iy, seed);
+  const c = hashU(ix, iy + 1, seed);
+  const d = hashU(ix + 1, iy + 1, seed);
+  return ((a + (b - a) * wx) * (1 - wy) + (c + (d - c) * wx) * wy) * 2 - 1;
+}
+
+const OCTAVE_SCALE = [1, 2.2, 4.7];
+
+/** Unit-variance grain field at a pixel. */
+export function grainField(x: number, y: number, field: number, state: PreparedFilm): number {
+  let n = 0;
+  for (let o = 0; o < 3; o += 1) {
+    const k = (field * 3 + o) * 2;
+    const seed = (state.grainSeed + field * 104729 + o * 7919) | 0;
+    n += state.grainWeights[o] * valueNoise(x, y, state.grainCell * OCTAVE_SCALE[o], state.grainOffsets[k], state.grainOffsets[k + 1], seed);
+  }
+  n *= state.grainNorm;
+  // Clumping: a slightly skewed distribution reads as grains rather than gaussian noise.
+  return n + state.grainClump * 0.5 * (n * n - 1);
+}
+
+/** Per layer grain in stops of negative density (before tone weighting). */
+export function grainLayers(x: number, y: number, state: PreparedFilm): Rgb {
+  const mono = grainField(x, y, 0, state);
+  const ch = state.grainChroma;
+  if (ch <= 0.0001) return [mono, mono, mono];
+  const norm = 1 / Math.hypot(1 - ch, ch);
+  const out: Rgb = [0, 0, 0];
+  for (let c = 0; c < 3; c += 1) out[c] = (mono * (1 - ch) + grainField(x, y, c + 1, state) * ch * state.grainLayer[c]) * norm;
+  return out;
+}
+
+export function grainToneWeight(lumaStops: number, state: PreparedFilm): number {
+  const shadow = 1 - smoothstep(-5.5, -1.5, lumaStops);
+  const high = smoothstep(0.7, 2.4, lumaStops);
+  const mid = clamp01(1 - shadow - high);
+  return state.grainTone[0] * shadow + state.grainTone[1] * mid + state.grainTone[2] * high;
+}
+
+// ---------------------------------------------------------------------------
+// Halation / bloom buffers.
+
+/** Highlight energy of one source pixel (linear, after exposure). */
+export function highlightEnergy(scene: ArrayLike<number>, state: PreparedFilm): Rgb {
+  const knee = smoothstep(state.threshold, state.threshold + state.thresholdRange, luma(scene));
+  return [scene[0] * knee, scene[1] * knee, scene[2] * knee];
+}
+
+const BLUR_TAPS = 8;
+
+/** One axis of the separable gaussian (17 taps, bilinear, clamped) on an RGB float buffer. */
+function blurAxis(src: Float32Array, width: number, height: number, sigma: number, horizontal: boolean): Float32Array {
+  const out = new Float32Array(src.length);
+  const step = Math.max(1, (sigma * 3) / BLUR_TAPS);
+  const weights: number[] = [];
+  let total = 0;
+  for (let i = -BLUR_TAPS; i <= BLUR_TAPS; i += 1) {
+    const d = (i * step) / Math.max(0.5, sigma);
+    const w = Math.exp(-0.5 * d * d);
+    weights.push(w);
+    total += w;
+  }
+  const limit = (horizontal ? width : height) - 1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = -BLUR_TAPS; i <= BLUR_TAPS; i += 1) {
+        const p = clamp((horizontal ? x : y) + i * step, 0, limit);
+        const p0 = Math.floor(p);
+        const p1 = Math.min(limit, p0 + 1);
+        const t = p - p0;
+        const i0 = (horizontal ? y * width + p0 : p0 * width + x) * 3;
+        const i1 = (horizontal ? y * width + p1 : p1 * width + x) * 3;
+        const w = weights[i + BLUR_TAPS];
+        r += (src[i0] * (1 - t) + src[i1] * t) * w;
+        g += (src[i0 + 1] * (1 - t) + src[i1 + 1] * t) * w;
+        b += (src[i0 + 2] * (1 - t) + src[i1 + 2] * t) * w;
+      }
+      const o = (y * width + x) * 3;
+      out[o] = r / total;
+      out[o + 1] = g / total;
+      out[o + 2] = b / total;
     }
-    if (shoulder > 0.0001) v = v / (1 + v * shoulder * 0.34);
-    return Math.max(0, v);
-  };
-  return [curve(p[0]), curve(p[1]), curve(p[2]), p[3]];
-}
-
-function skinMask(p: Px): number {
-  const sum = Math.max(0.0001, p[0] + p[1] + p[2]);
-  const nr = p[0] / sum;
-  const ng = p[1] / sum;
-  const nb = p[2] / sum;
-  const y = luma(p);
-  const hueZone =
-    smoothstep(0.32, 0.46, nr) * (1 - smoothstep(0.54, 0.68, nr)) * smoothstep(0.24, 0.36, ng) * (1 - smoothstep(0.4, 0.52, nb));
-  const brightness = smoothstep(0.035, 0.14, y) * (1 - smoothstep(1.25, 2.2, y));
-  const skinOrder = smoothstep(-0.06, 0.08, p[0] - p[2]);
-  return clamp01(hueZone * brightness * skinOrder);
-}
-
-function subtractiveColor(p: Px, amount: number, skin: number): Px {
-  const a = clamp01(amount) * (1 - skin * 0.62);
-  if (a <= 0.0001) return p;
-  const y = Math.max(0.0001, luma(p));
-  const cr = (p[0] - y) / y;
-  const cg = (p[1] - y) / y;
-  const cb = (p[2] - y) / y;
-  const sat = Math.max(Math.abs(cr), Math.max(Math.abs(cg), Math.abs(cb)));
-  const density = 1 - clamp01(sat * a * 0.24);
-  return [
-    p[0] * (density - a * Math.max(0, -cr) * 0.08) + y * a * 0.01,
-    p[1] * (density - a * Math.max(0, -cg) * 0.06) + y * a * 0.002,
-    p[2] * (density - a * Math.max(0, -cb) * 0.1) - y * a * 0.008,
-    p[3],
-  ];
-}
-
-function temperatureTint(p: Px, temperature: number, tint: number, skin: number): Px {
-  const protect = 1 - skin * 0.54;
-  const temp = clamp(temperature, -1, 1) * protect;
-  const tn = clamp(tint, -1, 1) * protect;
-  return [p[0] * (1 + temp * 0.055 - tn * 0.01), p[1] * (1 + tn * 0.04), p[2] * (1 - temp * 0.06 - tn * 0.016), p[3]];
-}
-
-function developer(input: Px, c: FilmControls, skin: number): Px {
-  const contrast = 1 + clamp(c.developerContrast, -1, 1) * 0.42;
-  const gamma = 1 / Math.max(0.12, 1 + clamp(c.developerGamma, -1, 1) * 0.55);
-  let p = filmCurve(input, contrast, 0.08 * Math.max(0, c.developerContrast), 0.12, 0.18);
-  p = [safePow(p[0], gamma), safePow(p[1], gamma), safePow(p[2], gamma), p[3]];
-  const y = luma(p);
-  const sep = clamp01(c.colorSeparation) * (1 - skin * 0.5);
-  if (sep > 0.0001) {
-    p[0] = y + (p[0] - y) * (1 + sep * 0.42);
-    p[1] = y + (p[1] - y) * (1 + sep * 0.3);
-    p[2] = y + (p[2] - y) * (1 + sep * 0.46);
-    p[0] -= Math.max(0, p[1] - p[0]) * sep * 0.035;
-    p[2] -= Math.max(0, p[1] - p[2]) * sep * 0.025;
-  }
-  const boost = clamp(c.colorBoost, -1, 1);
-  if (Math.abs(boost) > 0.0001) p = saturate(p, 1 + boost * 0.36 * (1 - skin * 0.45));
-  return p;
-}
-
-function filmCompression(p: Px, c: FilmControls): Px {
-  const impact = clamp01(c.filmCompression);
-  if (impact <= 0.0001) return p;
-  const whitePoint = clamp(c.compressionWhitePoint, 0.35, 4);
-  const range = clamp(c.compressionRange, 0.05, 1);
-  const density = clamp01(c.compressionColorDensity);
-  const threshold = whitePoint * (1 - range * 0.42);
-  const compress = (value: number) => {
-    if (value <= threshold) return value;
-    const over = value - threshold;
-    const soft = threshold + over / (1 + over * impact * (1.8 / whitePoint));
-    return value + (soft - value) * impact;
-  };
-  const out: Px = [compress(p[0]), compress(p[1]), compress(p[2]), p[3]];
-  if (density > 0.0001) {
-    const beforeY = Math.max(0.0001, luma(p));
-    const afterY = Math.max(0.0001, luma(out));
-    const lift = clamp(beforeY / afterY, 0.75, 1.35);
-    const y = afterY;
-    out[0] = y + (out[0] - y) * (1 + density * (lift - 1) * 0.72);
-    out[1] = y + (out[1] - y) * (1 + density * (lift - 1) * 0.58);
-    out[2] = y + (out[2] - y) * (1 + density * (lift - 1) * 0.66);
   }
   return out;
 }
 
-function expand(p: Px, c: FilmControls): Px {
-  const black = clamp(c.expandBlackPoint, -1, 1) * 0.055;
-  const white = clamp(c.expandWhitePoint, -1, 1) * 0.16;
-  const scale = 1 + white - black;
-  return [(p[0] - black) * scale, (p[1] - black) * scale, (p[2] - black) * scale, p[3]];
-}
+export type FilmOptics = { core: Float32Array; wide: Float32Array } | null;
 
-function printerLights(p: Px, c: FilmControls): Px {
-  const cy = clamp(c.printerCyan, -1, 1);
-  const mg = clamp(c.printerMagenta, -1, 1);
-  const ye = clamp(c.printerYellow, -1, 1);
-  return [
-    p[0] * Math.pow(2, -cy * 0.115 + mg * 0.018 + ye * 0.012),
-    p[1] * Math.pow(2, cy * 0.014 - mg * 0.11 + ye * 0.018),
-    p[2] * Math.pow(2, cy * 0.02 + mg * 0.016 - ye * 0.118),
-    p[3],
-  ];
-}
-
-function applyStock(input: Px, s: PreparedFilm['stock'], c: FilmControls, skin: number): Px {
-  const density = clamp(c.density + s.density, -1, 2);
-  let p: Px = [input[0] * Math.pow(2, -density * 0.085), input[1] * Math.pow(2, -density * 0.07), input[2] * Math.pow(2, -density * 0.09), input[3]];
-  p = temperatureTint(p, c.temperature + s.warmth * 8, c.tint + s.greenBias * 10, skin);
-  p[2] *= 1 + s.blueBias;
-
-  const neutral = clamp01(c.neutralizeCurves);
-  const contrast = clamp(c.contrast * (s.contrast + (1 - s.contrast) * neutral), 0.25, 2.8);
-  const toe = clamp((s.toe + Math.max(0, c.density) * 0.08) * (1 - neutral * 0.72), 0, 1.2);
-  const shoulder = clamp((s.shoulder + c.highlightRolloff * 0.28) * (1 - neutral * 0.58), 0, 1.5);
-  p = filmCurve(p, contrast, toe, shoulder, 0.18);
-  p = saturate(p, clamp(c.saturation * s.saturation, 0, 2.2));
-
-  const interlayer = clamp01(c.interlayer);
-  if (interlayer > 0.0001) {
-    const y = luma(p);
-    const ri = Math.max(0, p[0] - y) * interlayer;
-    const gi = Math.max(0, p[1] - y) * interlayer;
-    const bi = Math.max(0, p[2] - y) * interlayer;
-    const k = 1 - skin * 0.35;
-    p[0] -= (gi * 0.025 + bi * 0.045) * k;
-    p[1] -= (ri * 0.026 + bi * 0.02) * k;
-    p[2] -= (ri * 0.048 + gi * 0.018) * k;
-    p = saturate(p, 1 + interlayer * 0.08);
+export function buildOptics(image: FloatImage, state: PreparedFilm): FilmOptics {
+  if (!state.opticsOn) return null;
+  const { width, height, data } = image;
+  const space = state.controls.inputSpace;
+  const bright = new Float32Array(width * height * 3);
+  for (let i = 0; i < width * height; i += 1) {
+    const scene = [0, 1, 2].map((c) => decodeTransfer(data[i * 4 + c], space) * state.exposureGain);
+    bright.set(highlightEnergy(scene, state), i * 3);
   }
-  p = subtractiveColor(p, clamp01(c.subtractiveColor + s.subtractive), skin);
-
-  if (s.pastel > 0.0001) {
-    const q = clamp01(s.pastel);
-    const y = luma(p);
-    const pastel: Px = [
-      y + (p[0] - y) * (1 - q * 0.32) + q * 0.01,
-      y + (p[1] - y) * (1 - q * 0.26) + q * 0.008,
-      y + (p[2] - y) * (1 - q * 0.28) + q * 0.006,
-      p[3],
-    ];
-    p = mix(p, pastel, q);
-  }
-  if (s.monochrome > 0.0001) {
-    const y = 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2];
-    p = mix(p, [y, y, y, p[3]], clamp01(s.monochrome));
-  }
-  const bleach = clamp01(c.bleachBypass + s.silver);
-  if (bleach > 0.0001) {
-    const silver = clamp01(bleach);
-    const gray = saturate(p, 0);
-    const dense = filmCurve(p, 1 + silver * 0.22, silver * 0.12, silver * 0.12, 0.18);
-    p = mix(dense, gray, silver * 0.42);
-  }
-  return p;
+  const core = blurAxis(blurAxis(bright, width, height, state.sigmaCore, true), width, height, state.sigmaCore, false);
+  const wide = blurAxis(blurAxis(core, width, height, state.sigmaWide, true), width, height, state.sigmaWide, false);
+  return { core, wide };
 }
 
-function applyPrint(input: Px, pr: PreparedFilm['print'], c: FilmControls): Px {
-  let p = filmCurve(input, clamp(pr.contrast, 0.25, 2.8), pr.toe, pr.shoulder, 0.18);
-  const y = luma(p);
-  const shadow = 1 - smoothstep(0.03, 0.28, y);
-  const highlight = smoothstep(0.3, 1.2, y);
-  p[0] += highlight * pr.warmHighlights * 0.55 - shadow * pr.coolShadows * 0.014;
-  p[1] += highlight * pr.warmHighlights * 0.12 + shadow * pr.coolShadows * 0.004;
-  p[2] -= highlight * pr.warmHighlights * 0.18 - shadow * pr.coolShadows * 0.036;
-  const blackDensity = clamp01(pr.blackDensity + Math.max(0, c.density) * 0.05);
-  const k = 1 - shadow * blackDensity * 0.1;
-  p = [p[0] * k, p[1] * k, p[2] * k, p[3]];
-  p = saturate(p, pr.saturation);
-  if (pr.silver > 0.0001) p = mix(p, saturate(p, 0), pr.silver * 0.34);
-  return p;
+const RED_LAYER = [0.62, 0.33, 0.05];
+const redLayer = (p: ArrayLike<number>) => RED_LAYER[0] * p[0] + RED_LAYER[1] * p[1] + RED_LAYER[2] * p[2];
+
+/** Light scattered back into the emulsion (halation, red-orange) plus diffusion bloom, in linear scene units. */
+export function opticalSpill(scene: ArrayLike<number>, core: ArrayLike<number>, wide: ArrayLike<number>, state: PreparedFilm): Rgb {
+  const own = highlightEnergy(scene, state);
+  const ownRed = redLayer(own);
+  const halo = state.haloCore * Math.max(0, redLayer(core) - ownRed) + state.haloWide * Math.max(0, redLayer(wide) - ownRed);
+  const out: Rgb = [0, 0, 0];
+  for (let c = 0; c < 3; c += 1) out[c] = state.haloTint[c] * halo + state.bloomAmount * Math.max(0, wide[c] - 0.6 * own[c]);
+  return out;
 }
 
-/** `FilmEmulationCore::grainValue`, float32-exact up to the final pow. */
-export function grainValue(x: number, y: number, state: PreparedFilm, channel: number, mode: number): number {
-  const scale = state.grainScale;
-  const fx = Math.floor(F(x / scale));
-  const fy = Math.floor(F(y / scale));
-  const frame = state.frameSeed;
-  let n = hash32(F(fx + channel * 19), F(fy + F(frame * F(1.73))), F(11 + F(channel * F(3.1))));
-  n = F(n + F(hash32(F(F(fx * F(2.1)) + F(frame * F(0.37))), F(F(fy * F(2.1)) + channel * 5), 23) * 0.5));
-  n = F(n / 1.5);
-  let centered = F(F(n * 2) - 1);
-  if (mode === 1) {
-    const fine = hash32(F(x + F(frame * 5)), y, 91 + channel);
-    centered = F(F(centered * F(0.55)) + F(F(F(fine * 2) - 1) * F(0.45)));
-  } else if (mode === 2) {
-    centered = centered > 0 ? safePow(centered, 0.72) : -safePow(-centered, 0.72);
-  } else if (mode === 3) {
-    const mono = hash32(F(fx + F(frame * F(1.21))), fy, 55);
-    centered = F(F(mono * 2) - 1);
+// ---------------------------------------------------------------------------
+// The look.
+
+const MEAN_WEIGHTS = [0.3, 0.55, 0.15];
+
+/** Negative + print colour and tone for one pixel: linear scene in, linear print out. `grain` is in stops per layer. */
+export function filmColor(scene: ArrayLike<number>, grain: ArrayLike<number>, skin: number, state: PreparedFilm): Rgb {
+  const u: Rgb = [0, 0, 0];
+  for (let c = 0; c < 3; c += 1) u[c] = Math.log2(Math.max(scene[c], 1e-6) / FILM_MID_GREY);
+  const lumaStops = Math.log2(Math.max(luma(scene), 1e-6) / FILM_MID_GREY);
+  const tone = grainToneWeight(lumaStops, state);
+
+  if (!state.colorStage) {
+    return [0, 1, 2].map((c) => FILM_MID_GREY * Math.pow(2, u[c] + grain[c] * tone)) as Rgb;
   }
-  return clamp(centered, -1, 1);
-}
 
-function opticalPass(sample: (x: number, y: number) => Px, x: number, y: number, center: Px, state: PreparedFilm): Px {
-  const c = state.controls;
-  if (state.haloAmount <= 0.0001 && state.bloomAmount <= 0.0001) return [0, 0, 0, center[3]];
-  const centerY = luma(center);
-  const radius = state.opticalRadius;
-  const glow = [0, 0, 0];
-  let haloSum = 0;
-  let bloomSum = 0;
-  const red = 0.72 + c.halationRedShift * 0.78;
-  const blue = 0.3 - c.halationRedShift * 0.18;
-  for (const [ox, oy] of OPTICAL_OFFSETS) {
-    const s = decode(sample(x + ox * radius, y + oy * radius), c.inputSpace);
-    const sy = luma(s);
-    const highlight = smoothstep(0.54, 2.4, sy);
-    const edgeEnergy = smoothstep(0.04, 0.48, sy - centerY) * clamp01(c.halationLocal) + smoothstep(0.82, 3.2, sy) * clamp01(c.halationGlobal);
-    const halo = highlight * edgeEnergy;
-    const bloom = smoothstep(Math.max(0.05, c.bloomThreshold), 3, sy);
-    glow[0] += s[0] * (halo * red + bloom * 0.64);
-    glow[1] += s[1] * (halo * 0.42 + bloom * 0.58);
-    glow[2] += s[2] * (halo * blue + bloom * 0.52);
-    haloSum += halo;
-    bloomSum += bloom;
+  // Dye crosstalk / inter-layer effects: scale the layer differences around the
+  // (neutral preserving) mean. Already saturated colours get less, highlights
+  // get some back so the shoulder does not wash neon out.
+  const mean = MEAN_WEIGHTS[0] * u[0] + MEAN_WEIGHTS[1] * u[1] + MEAN_WEIGHTS[2] * u[2];
+  const hi = Math.max(u[0], u[1], u[2]);
+  const spread = Math.min(8, hi - Math.min(u[0], u[1], u[2]));
+  const k = (state.separation * (1 - skin * 0.6)) / (1 + 0.35 * spread) + state.highlightChroma * smoothstep(0.5, 2.4, hi) - state.skinComp * skin;
+  for (let c = 0; c < 3; c += 1) u[c] += k * clamp(u[c] - mean, -4, 4);
+  // Dyes only subtract: extra saturation deepens the weaker layers, it never lifts the peak.
+  const lift = Math.max(0, Math.max(u[0], u[1], u[2]) - hi);
+  for (let c = 0; c < 3; c += 1) u[c] -= lift;
+
+  // Inter-image character: warm tones deepen (green layer held back by red),
+  // greens stay clean, blues lean slightly to cyan.
+  const il = state.interlayer * (1 - skin * 0.5);
+  const dRG = clamp(u[0] - u[1], -4, 4);
+  const dBR = clamp(u[2] - u[0], -4, 4);
+  u[1] -= il * 0.05 * Math.max(0, dRG);
+  u[0] -= il * 0.04 * Math.max(0, -dRG);
+  u[1] += il * 0.03 * Math.max(0, dBR);
+
+  // Subtractive colour density: saturated colours print denser.
+  const dense = state.subtractive * (1 - Math.exp(-spread * 0.45)) * (1 - skin * 0.6);
+  const shift = state.midShift * Math.exp(-lumaStops * lumaStops * 0.08) - dense;
+
+  const out: Rgb = [0, 0, 0];
+  for (let c = 0; c < 3; c += 1) {
+    const stops = u[c] + shift + grain[c] * tone + state.lights[c];
+    out[c] = FILM_MID_GREY * Math.pow(2, toneStops(stops, c, state));
   }
-  const inv = 1 / 8;
-  const haloScale = state.haloAmount * clamp01(haloSum * inv * 1.6);
-  const bloomScale = state.bloomAmount * clamp01(bloomSum * inv * 1.3);
-  return [
-    glow[0] * inv * (haloScale + bloomScale),
-    glow[1] * inv * (haloScale * 0.7 + bloomScale),
-    glow[2] * inv * (haloScale * 0.4 + bloomScale),
-    center[3],
-  ];
+
+  const y = luma(out);
+  const top = Math.max(out[0], out[1], out[2]);
+  const level = (top - Math.min(out[0], out[1], out[2])) / Math.max(top, 0.0001);
+  const sat = state.saturation * (1 + state.vibrance * (1 - level) * (1 - skin * 0.5));
+  for (let c = 0; c < 3; c += 1) out[c] = y + (out[c] - y) * sat;
+
+  if (state.silver > 0.0001) {
+    const y2 = luma(out);
+    const punch = Math.pow(Math.max(y2, 0.0001) / FILM_MID_GREY, state.silver * 0.18);
+    for (let c = 0; c < 3; c += 1) out[c] = (out[c] + (y2 - out[c]) * state.silver * 0.5) * punch;
+  }
+  if (state.monochrome > 0.0001) {
+    const y3 = 0.3 * out[0] + 0.59 * out[1] + 0.11 * out[2];
+    for (let c = 0; c < 3; c += 1) out[c] += (y3 - out[c]) * state.monochrome;
+  }
+  for (let c = 0; c < 3; c += 1) out[c] = Math.max(0, (out[c] - state.expandBlack) * state.expandScale);
+  return out;
 }
 
-const OPTICAL_OFFSETS = [
-  [-1, 0], [1, 0], [0, -1], [0, 1],
-  [-0.707, -0.707], [0.707, -0.707], [-0.707, 0.707], [0.707, 0.707],
-];
-
-function toneGrainMask(value: number, state: PreparedFilm): number {
-  const c = state.controls;
-  const shadowMask = 1 - smoothstep(0.08, 0.34, value);
-  const highMask = smoothstep(0.48, 1.45, value);
-  const midMask = clamp01(1 - shadowMask * 0.85 - highMask * 0.65);
-  return state.grainProfileBias * (shadowMask * clamp01(c.grainShadows) + midMask * clamp01(c.grainMidtones) + highMask * clamp01(c.grainHighlights));
-}
-
-export function filmEmulationPixel(sample: (x: number, y: number) => Px, x: number, y: number, state: PreparedFilm): Px {
+export function filmEmulationPixel(sample: (x: number, y: number) => Px, optics: FilmOptics, width: number, x: number, y: number, state: PreparedFilm): Px {
   const c = state.controls;
   const space = c.inputSpace;
-  const sx = F(x + state.weaveX);
-  const sy = F(y + state.weaveY);
   const dry = sample(x, y);
-  // Temporal reconstruction needs neighbouring frames: identity here.
-  const scene = clampPixel(decode(sample(sx, sy), space));
-  const preTemporal: Px = [scene[0], scene[1], scene[2], scene[3]];
+  const src = sample(x + state.weaveX, y + state.weaveY);
+  const scene: Rgb = [0, 0, 0];
+  for (let k = 0; k < 3; k += 1) scene[k] = decodeTransfer(src[k], space) * state.exposureGain;
   const skin = skinMask(scene) * clamp01(c.skinProtect);
-  scene[0] *= state.exposureGain;
-  scene[1] *= state.exposureGain;
-  scene[2] *= state.exposureGain;
 
-  let worked: Px = [scene[0], scene[1], scene[2], scene[3]];
-  if (state.colorStage) {
-    worked = developer(worked, c, skin);
-    worked = applyStock(worked, state.stock, c, skin);
-    worked = filmCompression(worked, c);
+  let spill: Rgb = [0, 0, 0];
+  if (optics) {
+    const i = (y * width + x) * 3;
+    spill = opticalSpill(scene, optics.core.subarray(i, i + 3), optics.wide.subarray(i, i + 3), state);
   }
-  const optics: Px = state.textureStage ? opticalPass(sample, sx, sy, scene, state) : [0, 0, 0, scene[3]];
-  if (state.textureStage) worked = [worked[0] + optics[0], worked[1] + optics[1], worked[2] + optics[2], worked[3]];
-  if (state.colorStage) {
-    worked = printerLights(worked, c);
-    worked = applyPrint(worked, state.print, c);
-    worked = expand(worked, c);
-    const roll = clamp01(c.highlightRolloff) * 1.35;
-    if (roll > 0.0001) {
-      for (let k = 0; k < 3; k += 1) worked[k] = worked[k] / (1 + worked[k] * roll * 0.22);
+  const exposed: Rgb = [scene[0] + spill[0], scene[1] + spill[1], scene[2] + spill[2]];
+
+  const grainOn = state.textureStage && state.grainAmp > 0.0001;
+  const layers: Rgb = grainOn ? grainLayers(x, y, state) : [0, 0, 0];
+  const grain: Rgb = [layers[0] * state.grainAmp, layers[1] * state.grainAmp, layers[2] * state.grainAmp];
+  const worked = filmColor(exposed, grain, skin, state);
+
+  if (state.textureStage) {
+    // Whole-pixel cells so CPU and GPU agree on every cell border.
+    const cell = (size: number) => Math.max(1, Math.round((size * state.height) / 1080));
+    const dust = clamp01(c.dust);
+    if (dust > 0.0001) {
+      const speck = hashU(Math.floor(x / cell(2.5)), Math.floor(y / cell(2.5)), state.grainSeed + 11);
+      const blot = hashU(Math.floor(x / cell(5)), Math.floor(y / cell(5)), state.grainSeed + 23);
+      const white = smoothstep(1 - 0.0015 * dust, 1, speck) * 0.5 * dust;
+      const dark = smoothstep(1 - 0.002 * dust, 1, blot) * 0.35 * dust;
+      for (let k = 0; k < 3; k += 1) worked[k] = worked[k] * (1 - dark) + white;
     }
-    const lift = c.blackLift * 0.035;
-    if (Math.abs(lift) > 0.0001) {
-      const shadowMask = 1 - smoothstep(0.03, 0.24, luma(worked));
-      for (let k = 0; k < 3; k += 1) worked[k] += lift * shadowMask;
+    const scratches = clamp01(c.scratches);
+    if (scratches > 0.0001) {
+      const column = hashU(Math.floor(x / cell(1.5)), Math.floor(state.frameIndex / 3), 301);
+      const broken = hashU(Math.floor(y / cell(14)), state.frameIndex, 307);
+      const line = smoothstep(1 - 0.004 * scratches, 1, column) * smoothstep(0.18, 0.92, broken) * scratches * 0.12;
+      worked[0] += line;
+      worked[1] += line * 0.92;
+      worked[2] += line * 0.76;
     }
-  }
-
-  const yScene = luma(worked);
-  const grainMask = toneGrainMask(yScene, state) * (0.55 + 0.45 * smoothstep(0.01, 0.12, yScene));
-  if (state.textureStage && state.grainAmount > 0.0001) {
-    const resolutionBlur = 1 + (1 - clamp01(c.filmResolution)) * 0.32;
-    const base = state.grainAmount * grainMask * 0.042 * resolutionBlur;
-    const mono = grainValue(x, y, state, 0, c.grainMode);
-    const r = grainValue(x, y, state, 1, c.grainMode);
-    const g = grainValue(x, y, state, 2, c.grainMode);
-    const b = grainValue(x, y, state, 3, c.grainMode);
-    const chroma = clamp01(c.grainChroma);
-    worked[0] += base * (mono * (1 - chroma * 0.52) + r * chroma * 0.52);
-    worked[1] += base * (mono * (1 - chroma * 0.38) + g * chroma * 0.38);
-    worked[2] += base * (mono * (1 - chroma * 0.58) + b * chroma * 0.58);
-  }
-
-  const dust = clamp01(c.dust);
-  if (state.textureStage && dust > 0.0001) {
-    const staticDust = hash32(Math.floor(x / 3), Math.floor(y / 3), 37);
-    const movingDust = hash32(Math.floor(x / 6), F(state.frameSeed + Math.floor(y / 19)), 81);
-    const white = smoothstep(0.9975 - dust * 0.006, 1, staticDust) * 0.16 * dust;
-    const black = smoothstep(0.997 - dust * 0.006, 1, movingDust) * 0.11 * dust;
-    for (let k = 0; k < 3; k += 1) worked[k] = worked[k] * (1 - black) + white;
-  }
-
-  const scratches = clamp01(c.scratches);
-  if (state.textureStage && scratches > 0.0001) {
-    const column = hash32(Math.floor(x / 2), Math.floor(F(state.frameSeed / 3)), 301);
-    const streak = smoothstep(0.998 - scratches * 0.006, 1, column);
-    const broken = hash32(Math.floor(y / 11), state.frameSeed, 307);
-    const line = streak * smoothstep(0.18, 0.92, broken) * scratches * 0.18;
-    worked[0] += line;
-    worked[1] += line * 0.92;
-    worked[2] += line * 0.76;
   }
 
   if (c.viewMode === 1) {
-    const gv = 0.5 + grainValue(x, y, state, 0, c.grainMode) * 0.5;
+    const gv = clamp01(0.5 + layers[1] * 0.2);
     return [gv, gv, gv, dry[3]];
   }
   if (c.viewMode === 2) {
-    const oy = clamp01(luma(optics) * 5);
-    return [oy, oy * 0.35, oy * 0.12, dry[3]];
+    return [clamp01(spill[0] * 4), clamp01(spill[1] * 4), clamp01(spill[2] * 4), dry[3]];
   }
   if (c.viewMode === 3) {
-    const dy = clamp01(luma(worked) / Math.max(0.0001, luma(scene) + 0.02));
+    const dy = clamp01((0.5 * luma(worked)) / Math.max(0.0001, luma(scene)));
     return [dy, dy, dy, dry[3]];
   }
-  if (c.viewMode === 4) {
-    const ty = clamp01((Math.abs(scene[0] - preTemporal[0]) + Math.abs(scene[1] - preTemporal[1]) + Math.abs(scene[2] - preTemporal[2])) * 2.4);
-    return [ty, ty * 0.72, 1 - ty, dry[3]];
-  }
+  if (c.viewMode === 4) return [0, 0, 1, dry[3]];
 
-  const encoded = encode(clampPixel(worked), space);
-  encoded[3] = dry[3];
-  return mix(dry, encoded, clamp01(c.outputMix));
+  const mixAmount = clamp01(c.outputMix);
+  const out: Px = [0, 0, 0, dry[3]];
+  for (let k = 0; k < 3; k += 1) out[k] = dry[k] + (encodeTransfer(Math.min(worked[k], 64), space) - dry[k]) * mixAmount;
+  return out;
 }
 
 /**
- * Port of `sourceLooksLikeBlankAdjustment()` (OFX glue): a 7×7 grid of the
- * source that is near-black and mostly opaque is treated as an empty
- * adjustment layer and rendered transparent.
+ * A 7×7 grid of the source that is near-black and mostly opaque is treated
+ * as an empty adjustment layer and rendered transparent (like the OFX glue).
  */
 export function looksLikeBlankAdjustment(image: FloatImage): boolean {
   const { width, height, data } = image;
   if (width <= 0 || height <= 0) return false;
   let maxRgb = 0;
   let alphaSum = 0;
-  let samples = 0;
   for (let gy = 0; gy < 7; gy += 1) {
     const y = Math.trunc(((height - 1) * gy) / 6);
     for (let gx = 0; gx < 7; gx += 1) {
@@ -460,11 +371,9 @@ export function looksLikeBlankAdjustment(image: FloatImage): boolean {
       const i = (y * width + x) * 4;
       maxRgb = Math.max(maxRgb, data[i], data[i + 1], data[i + 2]);
       alphaSum += data[i + 3];
-      samples += 1;
-      if (maxRgb > F(0.015)) return false;
     }
   }
-  return samples > 0 && alphaSum / samples > 0.75 && maxRgb < F(0.015);
+  return alphaSum / 49 > 0.75 && maxRgb < 0.015;
 }
 
 export function renderFilmEmulationCpu(image: FloatImage, state: PreparedFilm): FloatImage {
@@ -473,14 +382,10 @@ export function renderFilmEmulationCpu(image: FloatImage, state: PreparedFilm): 
     return { width: image.width, height: image.height, data: out };
   }
   const sample = makeSampler(image);
+  const optics = buildOptics(image, state);
   for (let y = 0; y < image.height; y += 1) {
     for (let x = 0; x < image.width; x += 1) {
-      const p = filmEmulationPixel(sample, x, y, state);
-      const i = (y * image.width + x) * 4;
-      out[i] = p[0];
-      out[i + 1] = p[1];
-      out[i + 2] = p[2];
-      out[i + 3] = p[3];
+      out.set(filmEmulationPixel(sample, optics, image.width, x, y, state), (y * image.width + x) * 4);
     }
   }
   return { width: image.width, height: image.height, data: out };

@@ -75,19 +75,22 @@ clang++ -std=c++17 -O2 -I"$T" scripts/fx-probes/photorealizer-probe.cpp "$T/Phot
 Keep `cases.txt` and the `cases` array in each effect's `parity.ts` in sync
 (the tests check this).
 
-## Film Emulation (v2.1)
+## Film Emulation (v2.1 OFX core only)
 
-Single-frame path (no temporal context). Sampler = OFX `FloatSampler`
-(bilinear, transparent black outside the frame). The adjustment-layer guard is copied from
-`BuckswoodFilmEmulationOFX.cpp`. Two flags keep the goldens host independent:
-`-ffp-contract=off` (no FMA fusion) and the probe's own correctly rounded
-`sinf()` (Apple's libm `sinf` is only faithfully rounded, which flips the
-core's `fract(sin(x) * 43758.5453)` grain/dust hash; add
-`-DFX_PROBE_NATIVE_SINF` to see the libm variant).
+The editor's Film Emulation is v3 since 2026-12 (`src/fx/effects/filmEmulation`):
+new tone, colour, grain and halation maths that exists only in TypeScript/WebGL.
+It has no C++ counterpart, so there are no golden frames; its parity check is
+CPU reference vs WebGL on `fx-lab.html`. `film-emulation-probe.cpp` still builds
+against the v2.1 OFX core and is kept for the day v3 is ported to
+`FilmEmulationCore.cpp` (then: new `cases.txt` + goldens as for the other effects).
+
+Notes for the v2.1 probe: single-frame path (no temporal context), sampler = OFX
+`FloatSampler`, `-ffp-contract=off` and the probe's own correctly rounded `sinf()`
+keep its output host independent.
 
 ```bash
 B=~/Projekte/03_Code/Bucks-post-plugins+/buckswood-post-plugins/Buckswood_Film_Emulation
 T=$(mktemp -d)
 clang++ -std=c++17 -O2 -ffp-contract=off -I"$B/include" scripts/fx-probes/film-emulation-probe.cpp "$B/src/FilmEmulationCore.cpp" -o "$T/film-probe"
-"$T/film-probe" src/fx/effects/filmEmulation/__fixtures__/cases.txt src/fx/effects/filmEmulation/__fixtures__
+"$T/film-probe" <cases.txt> <output-dir>
 ```
