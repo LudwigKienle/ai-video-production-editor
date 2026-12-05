@@ -107,7 +107,8 @@ export type FxCategory =
   | 'color'
   | 'repair'
   | 'diagnostic'
-  | 'stylize';
+  | 'stylize'
+  | 'vr';
 
 export type FxDefinition = {
   /** Stable id stored in projects, e.g. "buckswood-post-plugins.optics-lab". */

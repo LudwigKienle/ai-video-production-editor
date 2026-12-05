@@ -10,6 +10,8 @@ import { loadOfxDefinitions, ofxBridge } from '../ofx';
 import type { FxCategory, FxDefinition, FxInstance, FxParamDef, FxParamValue, FxStack } from '../types';
 import { TrackNavigator, TrackStopwatch, type KeyframeBinding } from './KeyframeControls';
 import './fxPanel.css';
+import Vr360Viewer, { type Vr360Source } from '../../vr/Vr360Viewer';
+import { VR360_REFRAME_ID, reframeSettings } from '../effects/vr360Reframe/index';
 
 const CATEGORY_LABELS: Record<FxCategory, string> = {
   lens: 'Objektiv',
@@ -19,6 +21,7 @@ const CATEGORY_LABELS: Record<FxCategory, string> = {
   repair: 'Reparatur',
   diagnostic: 'Diagnose',
   stylize: 'Stil',
+  vr: '360° / VR',
 };
 
 type Props = {
@@ -34,6 +37,8 @@ type Props = {
    * Without it (photo editor) params are constant, as before.
    */
   keyframing?: KeyframeBinding;
+  /** Clip media for the 360° viewer of the 360° Reframe effect (source time in seconds). */
+  viewerSource?: Vr360Source;
 };
 
 const isNumeric = (param: FxParamDef): param is Extract<FxParamDef, { type: 'float' | 'int' }> => param.type === 'float' || param.type === 'int';
@@ -204,8 +209,10 @@ const EffectCard: React.FC<{
   onRemove: () => void;
   onMove: (delta: number) => void;
   keyframing?: KeyframeBinding;
-}> = ({ instance, index, count, definition, onUpdate, onRemove, onMove, keyframing }) => {
+  viewerSource?: Vr360Source;
+}> = ({ instance, index, count, definition, onUpdate, onRemove, onMove, keyframing, viewerSource }) => {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [viewerOpen, setViewerOpen] = useState(false);
   const values = resolveParams(instance);
   const automation = `fx.${index}`;
   const keyCount = Object.values(instance.keyframes ?? {}).reduce((sum, points) => sum + (points?.length ?? 0), 0);
@@ -318,6 +325,38 @@ const EffectCard: React.FC<{
             <span className="fxp-reset" />
           </div>
           )}
+          {definition.id === VR360_REFRAME_ID && (
+            <div className="fxp-row">
+              <span className="fxp-label">360°-Ansicht</span>
+              <span className="fxp-control">
+                <button
+                  type="button"
+                  className="fxp-select"
+                  disabled={!viewerSource}
+                  title={viewerSource ? 'Blickrichtung mit der Maus wählen' : 'Kein Bild oder Video am Clip'}
+                  onClick={() => setViewerOpen(true)}
+                  data-automation-id={`${automation}.vr360-viewer`}
+                >
+                  360°-Viewer öffnen …
+                </button>
+              </span>
+              <span className="fxp-reset" />
+            </div>
+          )}
+          {viewerOpen && viewerSource && (
+            <Vr360Viewer
+              source={viewerSource}
+              settings={reframeSettings(Object.fromEntries(definition.params.map((param) => [param.id, valueOf(param)])))}
+              applyLabel={keyframing ? 'Ansicht an der Abspielposition setzen' : 'Ansicht übernehmen'}
+              onClose={() => setViewerOpen(false)}
+              onApply={(view) => {
+                const entries: Array<[string, number]> = [['yaw', view.yaw], ['pitch', view.pitch], ['roll', view.roll], ['fov', view.fov]];
+                if (keyframing?.setValues) keyframing.setValues(entries.map(([id, value]) => [trackKeyOf(instance, id), value]));
+                else onUpdate({ ...instance, params: { ...instance.params, ...Object.fromEntries(entries) } });
+                setViewerOpen(false);
+              }}
+            />
+          )}
           {groups.map((group) => {
             const params = visible.filter((param) => (group.id ? param.group === group.id : true));
             if (params.length === 0) return null;
@@ -355,7 +394,7 @@ const EffectCard: React.FC<{
   );
 };
 
-const FxStackPanel: React.FC<Props> = ({ stack, onChange, extraDefinitions = [], emptyHint, keyframing }) => {
+const FxStackPanel: React.FC<Props> = ({ stack, onChange, extraDefinitions = [], emptyHint, keyframing, viewerSource }) => {
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
   const entries = stack ?? [];
@@ -413,6 +452,7 @@ const FxStackPanel: React.FC<Props> = ({ stack, onChange, extraDefinitions = [],
           onRemove={() => remove(index)}
           onMove={(delta) => move(index, delta)}
           keyframing={keyframing}
+          viewerSource={viewerSource}
         />
       ))}
       {adding ? (

@@ -346,6 +346,7 @@ export const EffectControlsPanel: React.FC<{
         points: (key) => getTrackPoints(clip, key),
         valueAt: (key) => valueAtTime(clip, key, time),
         setValue: (key, value) => onUpdateClip(setValueAtTime(clip, key, time, value)),
+        setValues: (entries) => onUpdateClip(entries.reduce((next, [key, value]) => setValueAtTime(next, key, time, value), clip)),
         setAnimated: (key, enable) => onUpdateClip(setAnimationEnabled(clip, key, time, enable)),
         toggleKey: (key) => onUpdateClip(toggleKeyframeAtTime(clip, key, time)),
         seek: (localTime) => onSeek?.(timelineTimeOf(clip, localTime)),
@@ -449,6 +450,7 @@ export const EffectControlsPanel: React.FC<{
                                 onChange={(fxStack: FxStack) => onUpdateClip({ ...clip, fxStack })}
                                 emptyHint="Noch keine GPU-Effekte. Effekt hinzufügen oder aus dem Effekte-Panel hierher ziehen."
                                 keyframing={binding}
+                                viewerSource={media && media.type !== 'audio' ? { url: media.url, type: media.type, time: (clip.sourceIn ?? 0) + (binding?.time ?? 0) } : undefined}
                             />
                         </Section>
                     )}

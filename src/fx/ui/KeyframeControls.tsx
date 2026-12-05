@@ -141,6 +141,8 @@ export type KeyframeBinding = {
   points: (key: string) => KeyframeBindingPoint[];
   valueAt: (key: string) => number;
   setValue: (key: string, value: number) => void;
+  /** Several values in one update (each setValue call starts from the same clip). */
+  setValues?: (entries: Array<[key: string, value: number]>) => void;
   setAnimated: (key: string, enable: boolean) => void;
   toggleKey: (key: string) => void;
   seek: (localTime: number) => void;
