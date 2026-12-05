@@ -75,17 +75,20 @@ clang++ -std=c++17 -O2 -I"$T" scripts/fx-probes/photorealizer-probe.cpp "$T/Phot
 Keep `cases.txt` and the `cases` array in each effect's `parity.ts` in sync
 (the tests check this).
 
-## Film Emulation (v2.1)
+## Film Emulation (v3)
 
-Single-frame path (no temporal context). Sampler = OFX `FloatSampler`
-(bilinear, transparent black outside the frame). The adjustment-layer guard is copied from
-`BuckswoodFilmEmulationOFX.cpp`. Two flags keep the goldens host independent:
-`-ffp-contract=off` (no FMA fusion) and the probe's own correctly rounded
-`sinf()` (Apple's libm `sinf` is only faithfully rounded, which flips the
-core's `fract(sin(x) * 43758.5453)` grain/dust hash; add
-`-DFX_PROBE_NATIVE_SINF` to see the libm variant).
+Needs the v3 port of the OFX core (`FilmEmulationCore.cpp`, branch
+`feat/film-emulation-v3` of buckswood-post-plugins or later). The probe runs the
+halation / bloom pre-pass (`buildOptics`, two separable gaussian blurs over the
+whole frame) and then the per pixel look, single-frame path (no temporal
+context), sampler = OFX `FloatSampler`. It also writes `input.f32` so the test
+can check the TS frame bit-exactly; `-ffp-contract=off` keeps that frame free
+of FMA fusion.
+
+`cases.txt` is `FILM_EMULATION_CASES_TEXT` from `parity.ts`, written verbatim:
 
 ```bash
+node -e "import('./src/fx/effects/filmEmulation/parity.ts').then((m) => require('fs').writeFileSync('src/fx/effects/filmEmulation/__fixtures__/cases.txt', m.FILM_EMULATION_CASES_TEXT))"
 B=~/Projekte/03_Code/Bucks-post-plugins+/buckswood-post-plugins/Buckswood_Film_Emulation
 T=$(mktemp -d)
 clang++ -std=c++17 -O2 -ffp-contract=off -I"$B/include" scripts/fx-probes/film-emulation-probe.cpp "$B/src/FilmEmulationCore.cpp" -o "$T/film-probe"

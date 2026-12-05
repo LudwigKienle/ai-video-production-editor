@@ -12,7 +12,7 @@ import { LENS_PHYSICS_PARITY } from '../effects/lensPhysics/parity.ts';
 import { PHOTOREALIZER_PARITY } from '../effects/photorealizer/parity.ts';
 import { DEBAND_PARITY } from '../effects/deband/parity.ts';
 import { FAKE_DIAGNOSTIC_PARITY } from '../effects/fakeDiagnostic/parity.ts';
-import { FILM_EMULATION_PARITY } from '../effects/filmEmulation/parity.ts';
+import { FILM_EMULATION_DATA_PARITY, FILM_EMULATION_PARITY } from '../effects/filmEmulation/parity.ts';
 import { renderPrimaryGradeCpu } from '../effects/primaryGrade/cpu.ts';
 import { PARITY_CASES as PRIMARY_GRADE_CASES, parityImage as primaryGradeImage } from '../../workspaces/color-pro/primaryGradeParity.ts';
 import { createGradeNode } from '../../workspaces/color-pro/nodeStack.ts';
@@ -74,7 +74,7 @@ const PRIMARY_GRADE_SUITE: ParitySuite = {
   cpu: (image, params) => renderPrimaryGradeCpu(image, params),
 };
 
-const SUITES: ParitySuite[] = [OPTICS_SUITE, LENS_PHYSICS_PARITY, PHOTOREALIZER_PARITY, DEBAND_PARITY, FAKE_DIAGNOSTIC_PARITY, FILM_EMULATION_PARITY, PRIMARY_GRADE_SUITE];
+const SUITES: ParitySuite[] = [OPTICS_SUITE, LENS_PHYSICS_PARITY, PHOTOREALIZER_PARITY, DEBAND_PARITY, FAKE_DIAGNOSTIC_PARITY, FILM_EMULATION_PARITY, FILM_EMULATION_DATA_PARITY, PRIMARY_GRADE_SUITE];
 
 function runParity(): ParityRow[] {
   const renderer = new FxRenderer();
