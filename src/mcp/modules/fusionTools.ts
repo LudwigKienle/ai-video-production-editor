@@ -34,6 +34,10 @@ import { nodeClassOf } from '../../workspaces/fusion-shared/nodeClass.ts';
 import { fxStackFor } from '../../workspaces/fusion-shared/compFx.ts';
 import { createFxInstance, getFxDefinition } from '../../fx/registry.ts';
 import { nukePortFor } from '../../workspaces/fusion-nuke/nukeModel.ts';
+import { NK_OPS, getNkOp, nkUsedPorts } from '../../workspaces/fusion-shared/nk/registry.ts';
+import { allParams, nkDefaults } from '../../workspaces/fusion-shared/nk/framework.ts';
+import { NK_EXERCISES, checkExercise, exerciseOf, getExercise, withExerciseTag } from '../../workspaces/fusion-shared/nk/exercises.ts';
+import { BUILTIN_LENS_PRESETS, lensPresetFromJson } from '../../workspaces/fusion-shared/nk/lensPresets.ts';
 import { add3dNode, buildTitleRig, is3dType } from '../../workspaces/fusion-shared/scene3d.ts';
 import type { FusionViewId } from '../../workspaces/fusion-shared/viewProps.ts';
 import { hasLiveCommand, invokeLiveCommand } from '../liveCommands.ts';
@@ -98,6 +102,7 @@ const summarizeNode = (node: CompNode, time = 0) => ({
   name: node.name,
   type: node.type,
   class: nodeClassOf(node),
+  ...(node.type === 'nk' ? { nukeClass: getNkOp(node.params.op)?.id ?? node.params.op } : {}),
   enabled: node.enabled,
   inputs: node.inputs,
   params: paramsAt(node, time),
@@ -260,7 +265,7 @@ export const FUSION_TOOL_MODULE: StudioToolModule = {
     {
       name: 'fusion_node_add',
       description:
-        'Add a node by tool name. Fusion tools: Background, TextPlus, Merge, Transform, EllipseMask, RectangleMask, ColorCorrector, Blur, FX, MediaIn, and 3D: Text3D, ImagePlane3D, Camera3D, DepthMap, Renderer3D. Nuke classes: Read, Constant, Text, Merge, Transform, Grade, Blur, Radial, Rectangle, OFX, Dot, Card, Camera, DepthGenerator, ScanlineRender. With afterNodeId the node is inserted downstream of it (masks attach to a merge mask input; generators are merged over it when mergeOver is true, like Fusion). 3D nodes wire themselves to the Renderer3D next to afterNodeId (objects → free obj1..obj4 input, Camera3D → camera, DepthMap reads the plate and feeds depth; Text3D after an image node creates a Renderer3D over it). 3D params: px/py/pz, rx/ry/rz (degrees), scale; Text3D text, font, fontFile (.ttf/.otf path), size, extrude, bevel, color, metalness, roughness; Camera3D fov (vertical, degrees), near, far; Renderer3D output (comp|objects|depth|plate), plateMode (screen|displaced|points), occlusion, depthEncoding (disparity|linear), depthNear, depthFar, softness; DepthMap engine (depth-anything-v2-small|gradient), mode (frame|still), resolution, invert, blur.',
+        'Add a node by tool name. Fusion tools: Background, TextPlus, Merge, Transform, EllipseMask, RectangleMask, ColorCorrector, Blur, FX, MediaIn, and 3D: Text3D, ImagePlane3D, Camera3D, DepthMap, Renderer3D. Nuke float classes (scene-linear, premultiplied, unclamped; list all with fusion_nk_nodes_list): Grade, ColorCorrect, Merge2 (params.operation: over, plus, screen, in, out, stencil, mask, under, multiply, max, min, difference …; port B = input, A = a), Shuffle, ShuffleCopy, Copy, Premult, Unpremult, Keyer, HueKeyer, IBKKeyer, Despill, Blur, Defocus, ZDefocus, Dilate, ErodeBlur, EdgeBlur, Glow, LightWrap, Transform, Crop, Reformat, CornerPin2D, LensDistortion, Constant, Ramp, Radial, Rectangle, Noise, Grain, Expression, Lens (all-in-one look, params._preset or knobs), LensDefocus, ChromaticAberration, Vignette, Halation, Diffusion, LensFlare, LensDirt, Sensor and more; ids like Merge:plus create a Merge2 with that operation. Vector knobs take one value (key) or per channel (key_r, key_g, key_b, key_a). Layer/GPU classes: Read, ConstantLayer, Text, Merge (8-bit layer merge), TransformLayer, GradeGPU, BlurGPU, RotoRadial, RotoRectangle, OFX, Dot, Card, Camera, DepthGenerator, ScanlineRender. With afterNodeId the node is inserted downstream of it (masks attach to a merge mask input; generators are merged over it when mergeOver is true, like Fusion). 3D nodes wire themselves to the Renderer3D next to afterNodeId (objects → free obj1..obj4 input, Camera3D → camera, DepthMap reads the plate and feeds depth; Text3D after an image node creates a Renderer3D over it). 3D params: px/py/pz, rx/ry/rz (degrees), scale; Text3D text, font, fontFile (.ttf/.otf path), size, extrude, bevel, color, metalness, roughness; Camera3D fov (vertical, degrees), near, far; Renderer3D output (comp|objects|depth|plate), plateMode (screen|displaced|points), occlusion, depthEncoding (disparity|linear), depthNear, depthFar, softness; DepthMap engine (depth-anything-v2-small|gradient), mode (frame|still), resolution, invert, blur.',
       writes: true,
       parameters: {
         type: 'object',
@@ -297,7 +302,8 @@ export const FUSION_TOOL_MODULE: StudioToolModule = {
           created = node;
           if (is3dType(node.type)) return add3dNode(current, node, after?.id ?? null) as CompositionExt;
           if (def.mask) return attachMask(current, node, after?.id ?? null) as CompositionExt;
-          if (isSourceType(node.type) && after && args.mergeOver !== false) {
+          const nkGenerator = node.type === 'nk' && (getNkOp(node.params.op)?.inputs.length ?? 1) === 0;
+          if ((isSourceType(node.type) || nkGenerator) && after && args.mergeOver !== false) {
             const merge = createNode('merge', { name: uniqueNodeName(current, 'Merge'), x: after.x + 170, y: after.y });
             mergeId = merge.id;
             return addSourceWithMerge(current, { ...node, x: after.x, y: after.y + 80 }, after.id, merge) as CompositionExt;
@@ -306,6 +312,109 @@ export const FUSION_TOOL_MODULE: StudioToolModule = {
         });
         const node = getNode(comp, (created as CompNode | null)?.id)!;
         return { node: summarizeNode(node), mergeId };
+      },
+    },
+    {
+      name: 'fusion_nk_nodes_list',
+      description: 'List the float (Nuke-style) node classes for fusion_node_add: id, category, inputs (input = B / main pipe, a = A), and every knob with type, default and range. Filter by category (Image, Draw, Channel, Color, Keyer, Merge, Transform, Filter, Lens) or a search term.',
+      writes: false,
+      parameters: { type: 'object', properties: { category: { type: 'string' }, query: { type: 'string' }, withKnobs: { type: 'boolean', description: 'Include knob definitions (default true when filtered, false for the full list).' } } },
+      handler: async (args) => {
+        const cat = typeof args.category === 'string' ? args.category.toLowerCase() : '';
+        const q = typeof args.query === 'string' ? args.query.toLowerCase() : '';
+        const ops = NK_OPS.filter((op) => (!cat || op.cat.toLowerCase() === cat) && (!q || op.id.toLowerCase().includes(q) || op.description.toLowerCase().includes(q) || (op.keywords ?? []).some((k) => k.includes(q))));
+        const withKnobs = typeof args.withKnobs === 'boolean' ? args.withKnobs : Boolean(cat || q);
+        return {
+          count: ops.length,
+          nodes: ops.map((op) => ({
+            id: op.id,
+            category: op.cat,
+            description: op.description,
+            ports: nkUsedPorts(op),
+            ...(op.presets ? { presets: op.presets().map((p) => ({ id: p.id, label: p.label })) } : {}),
+            ...(withKnobs ? { knobs: allParams(op).map((k) => ({ key: k.key, label: k.label, type: k.t, default: k.def, ...('min' in k ? { min: k.min, max: k.max } : {}), ...(k.t === 'e' ? { options: k.options.map((o) => o.value) } : {}) })) } : {}),
+          })),
+        };
+      },
+    },
+    {
+      name: 'nuke_exercise_list',
+      description: 'List the practical compositing exercises of the Nuke view (premultiplied alpha, merge math, keying, linear light, lens looks …): id, level, goal, theory and steps.',
+      writes: false,
+      parameters: { type: 'object', properties: {} },
+      handler: async () => ({
+        count: NK_EXERCISES.length,
+        exercises: NK_EXERCISES.map((ex) => ({ id: ex.id, title: ex.title, level: ex.level, goal: ex.goal, theory: ex.theory, steps: ex.steps })),
+      }),
+    },
+    {
+      name: 'nuke_exercise_load',
+      description: 'Create a NEW composition with the start graph (or, with solution: true, the solution) of an exercise and make it active. Existing compositions are not changed.',
+      writes: true,
+      parameters: { type: 'object', properties: { exerciseId: { type: 'string' }, solution: { type: 'boolean' } }, required: ['exerciseId'] },
+      handler: async (args, ctx) => {
+        const ex = getExercise(String(args.exerciseId ?? ''));
+        if (!ex) throw new Error(`Unknown exercise ${String(args.exerciseId)}. Use nuke_exercise_list.`);
+        const solution = args.solution === true;
+        const built = solution ? ex.solution() : ex.build();
+        const comp = withExerciseTag({ ...built, id: `nk-ex-${ex.id}-${solution ? 'solution' : 'start'}-${Date.now().toString(36)}` }, ex.id) as CompositionExt;
+        const store = await readCompStore(ctx);
+        await writeCompStore(ctx, { ...store, comps: [...store.comps, comp], activeId: comp.id });
+        return { comp: summarizeComp(comp), exercise: { id: ex.id, title: ex.title, goal: ex.goal, steps: ex.steps }, nodes: comp.nodes.map((node) => ({ id: node.id, name: node.name, nukeClass: node.type === 'nk' ? String(node.params.op) : node.type })) };
+      },
+    },
+    {
+      name: 'nuke_exercise_check',
+      description: 'Check a composition (active one if compId is omitted) against an exercise by rendering it with the float evaluator. exerciseId defaults to the exercise the comp was loaded from. Returns ok, message and measured values.',
+      writes: false,
+      parameters: { type: 'object', properties: { compId: { type: 'string' }, exerciseId: { type: 'string' } } },
+      handler: async (args, ctx) => {
+        const comp = pickComp(await readCompStore(ctx), args.compId);
+        const ex = typeof args.exerciseId === 'string' ? getExercise(args.exerciseId) : exerciseOf(comp);
+        if (!ex) throw new Error('No exercise: pass exerciseId or load one with nuke_exercise_load.');
+        return { exerciseId: ex.id, ...checkExercise(ex, comp), hint: ex.hint };
+      },
+    },
+    {
+      name: 'fusion_lens_preset_from_json',
+      description: 'Convert a lens preset JSON (e.g. the contents of a local preset file the user owns) into knobs of the float Lens node, or list the built-in looks when json is omitted. With nodeId, the knobs are applied to that Lens node.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          json: { type: 'string', description: 'Preset file contents (JSON text).' },
+          fileName: { type: 'string' },
+          focal: { type: 'number', description: 'Focal length (mm) to pick from per-focal blocks.' },
+          presetId: { type: 'string', description: 'Built-in look id to apply instead of json.' },
+          compId: { type: 'string' },
+          nodeId: { type: 'string', description: 'Lens node (id or name) to apply the knobs to.' },
+        },
+      },
+      handler: async (args, ctx) => {
+        let preset = null as ReturnType<typeof lensPresetFromJson>;
+        if (typeof args.json === 'string' && args.json.trim()) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(args.json);
+          } catch {
+            throw new Error('json is not valid JSON.');
+          }
+          preset = lensPresetFromJson(parsed as Record<string, unknown>, typeof args.fileName === 'string' ? args.fileName : 'preset.json', typeof args.focal === 'number' ? args.focal : undefined);
+          if (!preset) throw new Error('Not a recognised lens preset (missing finishing block).');
+        } else if (typeof args.presetId === 'string') {
+          preset = BUILTIN_LENS_PRESETS.find((entry) => entry.id === args.presetId) ?? null;
+          if (!preset) throw new Error(`Unknown presetId ${args.presetId}.`);
+        } else return { builtin: BUILTIN_LENS_PRESETS.map((entry) => ({ id: entry.id, label: entry.label, description: entry.description })) };
+        if (typeof args.nodeId !== 'string') return { preset };
+        const lens = getNkOp('Lens')!;
+        let applied: CompNode | null = null;
+        await editComp(ctx, args.compId, (comp) => {
+          const node = pickNode(comp, args.nodeId);
+          if (node.type !== 'nk' || String(node.params.op) !== 'Lens') throw new Error(`${node.name} is not a Lens node.`);
+          applied = { ...node, params: { ...nkDefaults(lens), op: 'Lens', ...preset!.params, _preset: preset!.id }, keyframes: {} };
+          return { ...comp, nodes: comp.nodes.map((entry) => (entry.id === node.id ? applied! : entry)) };
+        });
+        return { preset, node: summarizeNode(applied!) };
       },
     },
     {
@@ -346,7 +455,9 @@ export const FUSION_TOOL_MODULE: StudioToolModule = {
             return next as CompositionExt;
           }
           const portArg = typeof args.port === 'string' ? args.port : to.type === 'merge' ? 'bg' : 'input';
-          const port = PORT_ALIASES[portArg] ?? PORT_ALIASES[portArg.toLowerCase()] ?? portArg;
+          // Float (nk) nodes: B / main pipe = input, A = a, mask = mask.
+          const nkAlias: Record<string, string> = { A: 'a', a: 'a', B: 'input', b: 'input', bg: 'input', fg: 'a', background: 'input', foreground: 'a' };
+          const port = to.type === 'nk' && nkAlias[portArg] ? nkAlias[portArg] : PORT_ALIASES[portArg] ?? PORT_ALIASES[portArg.toLowerCase()] ?? portArg;
           if (!(port in to.inputs)) throw new Error(`${to.name} has no input "${portArg}" (inputs: ${Object.keys(to.inputs).join(', ') || 'none'}).`);
           const from = args.from === null || args.from === undefined || args.from === '' ? null : pickNode(comp, args.from, 'from');
           const next = connect(comp, from?.id ?? null, to.id, port);

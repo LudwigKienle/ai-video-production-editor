@@ -133,6 +133,7 @@ export function sanitizeComposition(raw: unknown): CompositionExt | null {
   if (isObj(raw.renderRange) && Number.isFinite(raw.renderRange.start) && Number.isFinite(raw.renderRange.end)) {
     comp.renderRange = { start: raw.renderRange.start as number, end: raw.renderRange.end as number };
   }
+  if (typeof raw.nkExercise === 'string' && raw.nkExercise) comp.nkExercise = raw.nkExercise;
   if (isObj(raw.layouts) && isObj(raw.layouts.nuke)) {
     const nuke: Record<string, NodePos> = {};
     for (const [id, pos] of Object.entries(raw.layouts.nuke)) {

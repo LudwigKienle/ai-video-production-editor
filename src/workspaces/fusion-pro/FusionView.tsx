@@ -44,6 +44,7 @@ import NodeGraph, { type GraphNodeLook, type NodeGraphHandle } from './NodeGraph
 import ParamEditor from './ParamEditor';
 import TimeBar from './TimeBar';
 import { isTypingTarget } from './keys';
+import { getNkOp, nkCategoryColor, nkUsedPorts } from '../fusion-shared/nk/registry';
 
 const PORT_COLOR = { bg: '#e2a43b', fg: '#57b65f', mask: '#4f86e3', input: '#e2a43b' } as const;
 
@@ -64,6 +65,7 @@ const CLASS_COLOR: Record<CompNodeClass, string> = {
   camera3d: '#84507a',
   depth: '#3f7a80',
   render3d: '#664a8f',
+  nk: '#666',
 };
 
 const TOOL_ICON: Record<string, LucideIcon> = {
@@ -101,12 +103,21 @@ const fusionLook = (node: CompNode): GraphNodeLook => {
     inputs.push({ port: 'depth', x: W / 2, y: H + 1, dir: 'bottom', color: PORT_COLOR.mask, label: 'Tiefe' });
     const top = ['camera', 'obj1', 'obj2', 'obj3', 'obj4'];
     top.forEach((port, index) => inputs.push({ port, x: (W * (index + 1)) / (top.length + 1), y: -1, dir: 'top', color: port === 'camera' ? '#c06bb0' : PORT_COLOR.fg, label: port === 'camera' ? 'Kamera' : `Objekt ${port.slice(3)}` }));
+  } else if (node.type === 'nk') {
+    // Float node: main pipe left, A (second image) on top, mask at the bottom — like Fusion's Merge/Matte inputs.
+    const op = getNkOp(node.params.op);
+    for (const port of nkUsedPorts(op)) {
+      const label = port === 'mask' ? 'Effektmaske' : op?.inputLabels?.[port as 'input' | 'a'] ?? (port === 'input' ? 'Eingang' : 'A');
+      if (port === 'input') inputs.push({ port, x: -1, y: H / 2, dir: 'left', color: PORT_COLOR.bg, label });
+      else if (port === 'a') inputs.push({ port, x: W / 2, y: -1, dir: 'top', color: PORT_COLOR.fg, label });
+      else inputs.push({ port, x: W / 2, y: H + 1, dir: 'bottom', color: PORT_COLOR.mask, label });
+    }
   } else if (NODE_PORTS[node.type].includes('input')) inputs.push({ port: 'input', x: -1, y: H / 2, dir: 'left', color: PORT_COLOR.input, label: 'Eingang' });
   return {
     w: W,
     h: H,
     label: node.name,
-    color: CLASS_COLOR[cls],
+    color: node.type === 'nk' ? nkCategoryColor(getNkOp(node.params.op)?.cat) : CLASS_COLOR[cls],
     shape: 'rect',
     inputs,
     output: node.type === 'output' ? null : { x: W + 1, y: H / 2 },

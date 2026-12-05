@@ -183,6 +183,8 @@ export const PARAM_SCHEMA: Record<CompNodeType, ParamControl[]> = {
     n('ambient', 'Umgebungslicht', 0, 5, 0.01),
     n('rimIntensity', 'Kantenlicht', 0, 20, 0.01),
   ],
+  // nk nodes render their knobs from the op registry (nk/registry.ts).
+  nk: [],
 };
 
 export const clampNumber = (value: number, min: number, max: number) => (Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min);

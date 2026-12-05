@@ -375,6 +375,7 @@ const CompShell: React.FC<CompShellProps> = ({ mediaItems, currentProjectPath, o
   const viewProps: FusionViewProps | null = comp
     ? {
         comp,
+        onAddComp: (next) => addComp(next as CompositionExt),
         onChange: handleChange,
         time: snappedTime,
         onTimeChange,

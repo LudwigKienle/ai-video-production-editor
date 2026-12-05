@@ -19,6 +19,8 @@ export type CompositionExt = Composition & {
   layouts?: { nuke?: Record<string, NodePos> };
   /** Render range in seconds (Fusion "render range", Nuke "frame range"). */
   renderRange?: CompRange;
+  /** Id of the Nuke exercise this comp was created from (Lernen panel). */
+  nkExercise?: string;
 };
 
 /** Port that a node's "main" stream enters through (the pipe kept when the node is bypassed). */
@@ -36,6 +38,7 @@ export const MAIN_PORT: Record<CompNodeType, string | null> = {
   camera3d: null,
   depth: 'input',
   render3d: 'bg',
+  nk: 'input',
 };
 
 export const isSourceType = (type: CompNodeType) => type === 'media' || type === 'solid' || type === 'text';
@@ -114,6 +117,11 @@ export function swapMergeInputs(comp: Composition, ids: string[]): Composition {
   let next = comp;
   for (const id of ids) {
     const node = getNode(next, id);
+    if (node?.type === 'nk') {
+      // Float merges: B = input (main pipe), A = a.
+      next = updateNode(next, id, { inputs: { ...node.inputs, input: node.inputs.a ?? null, a: node.inputs.input ?? null } });
+      continue;
+    }
     if (!node || node.type !== 'merge') continue;
     next = updateNode(next, id, { inputs: { ...node.inputs, bg: node.inputs.fg ?? null, fg: node.inputs.bg ?? null } });
   }
