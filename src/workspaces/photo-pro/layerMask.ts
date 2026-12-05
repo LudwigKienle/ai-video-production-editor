@@ -13,6 +13,7 @@ import { morphMask } from './selectionOps.ts';
 export const LAYER_MASK_ACTIONS = [
   'add', 'from_selection', 'add_selection', 'subtract_selection', 'intersect_selection',
   'reveal_all', 'hide_all', 'invert', 'grow', 'feather', 'enable', 'disable', 'toggle', 'apply', 'delete',
+  'describe',
 ] as const;
 export type LayerMaskAction = typeof LAYER_MASK_ACTIONS[number];
 
@@ -34,6 +35,7 @@ export function layerMaskLabel(action: LayerMaskAction, amount = 0) {
     case 'toggle': return 'Ebenenmaske ein/aus';
     case 'apply': return 'Ebenenmaske anwenden';
     case 'delete': return 'Ebenenmaske löschen';
+    case 'describe': return 'Ebenenmaske prüfen';
     default: return 'Ebenenmaske';
   }
 }
@@ -220,4 +222,57 @@ export function maskPaintMode(foreground: string, eraser = false): 'add' | 'eras
   const luma = Number.isFinite(n) ? (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) : 255;
   const add = luma >= 127.5;
   return add !== eraser ? 'add' : 'erase';
+}
+
+/**
+ * Diagnose: wie viel der Ebene sichtbar ist und ob ihr verborgener Teil sich
+ * überhaupt vom Bild darunter unterscheidet. Ist `hiddenChangedShare` nahe 0,
+ * zeigt Einblenden nichts Neues – die Generierung hat dort das Original nur
+ * nachgebildet. Gemessen auf höchstens `maxSide` px.
+ */
+export function maskStats(
+  layerPixels: CanvasImageSource & { width: number; height: number },
+  below: (CanvasImageSource & { width: number; height: number }) | null,
+  layer: LayerBox,
+  mask: CanvasImageSource,
+  maxSide = 256,
+  threshold = 24,
+) {
+  const scale = Math.min(1, maxSide / Math.max(layer.width, layer.height));
+  const w = Math.max(1, Math.round(layer.width * scale));
+  const h = Math.max(1, Math.round(layer.height * scale));
+  const read = (draw: (ctx: CanvasRenderingContext2D) => void) => {
+    const c = makeCanvas(w, h);
+    const ctx = ctx2d(c, true);
+    draw(ctx);
+    return ctx.getImageData(0, 0, w, h).data;
+  };
+  const px = read((ctx) => ctx.drawImage(layerPixels, 0, 0, w, h));
+  const m = read((ctx) => ctx.drawImage(mask, 0, 0, w, h));
+  // `below` is document-sized; shift it into layer space.
+  const bg = below ? read((ctx) => ctx.drawImage(below, -layer.x * scale, -layer.y * scale, below.width * scale, below.height * scale)) : null;
+  let visible = 0;
+  let hidden = 0;
+  let hiddenChanged = 0;
+  let hiddenEmpty = 0;
+  for (let i = 0; i < w * h; i += 1) {
+    const a = m[i * 4 + 3] / 255;
+    visible += a;
+    if (a >= 0.5) continue;
+    hidden += 1;
+    const pa = px[i * 4 + 3];
+    if (pa < 8) { hiddenEmpty += 1; continue; }
+    if (!bg) { hiddenChanged += 1; continue; }
+    const d = Math.max(Math.abs(px[i * 4] - bg[i * 4]), Math.abs(px[i * 4 + 1] - bg[i * 4 + 1]), Math.abs(px[i * 4 + 2] - bg[i * 4 + 2]));
+    if (d > threshold || bg[i * 4 + 3] < 8) hiddenChanged += 1;
+  }
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return {
+    coverage: round(visible / (w * h)),
+    hiddenShare: round(hidden / (w * h)),
+    /** Anteil des verborgenen Bereichs, in dem die Ebene sichtbar anders aussähe. */
+    hiddenChangedShare: hidden ? round(hiddenChanged / hidden) : 0,
+    /** Anteil des verborgenen Bereichs ohne Ebenenpixel (transparent). */
+    hiddenEmptyShare: hidden ? round(hiddenEmpty / hidden) : 0,
+  };
 }

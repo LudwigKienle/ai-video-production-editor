@@ -190,6 +190,7 @@ test('photo_layer_mask: validates the arguments before the page is called', () =
   assert.deepEqual(parseLayerMaskArgs({ action: 'add-selection', feather: 2 }), { action: 'add_selection', layerId: null, feather: 2 });
   assert.deepEqual(parseLayerMaskArgs({ action: 'grow', amount: -12, layerId: 'L2' }), { action: 'grow', layerId: 'L2', amount: -12 });
   assert.deepEqual(parseLayerMaskArgs({ action: 'Subtract Selection' }).action, 'subtract_selection');
+  assert.equal(parseLayerMaskArgs({ action: 'describe' }).action, 'describe');
   assert.throws(() => parseLayerMaskArgs({ action: 'paint' }), /Unknown mask action/);
   assert.throws(() => parseLayerMaskArgs({ action: 'grow' }), /grow needs amount/);
   assert.throws(() => parseLayerMaskArgs({ action: 'grow', amount: 500 }), /between/);
