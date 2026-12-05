@@ -5,10 +5,10 @@
  *
  * Every action goes through the set design command bus, the same one the MCP tools use.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera, ChevronDown, Copy, Footprints, Globe, Image as ImageIcon, Lightbulb, Link, Magnet, MousePointer2, Move, Move3d,
-  Palette, Plus, Redo2, Rotate3d, Scale3d, Sparkles, SunMedium, Circle, Undo2, Upload, Video,
+  Palette, Plus, Redo2, Clapperboard, Rotate3d, Scale3d, Sparkles, SunMedium, Circle, Undo2, Upload, Video,
 } from 'lucide-react';
 import type { MediaItem, RecentProject, ReferenceItem, SetDesignState, ShotPrompt } from '../../types';
 import { useLibraryAssets } from '../../hooks/useLibraryAssets';
@@ -26,6 +26,8 @@ import Outliner from './Outliner.tsx';
 import LibraryBrowserPanel from './LibraryBrowserPanel.tsx';
 import PropertiesEditor, { OUTPUT_PRESETS } from './PropertiesEditor.tsx';
 import { NumberField, ObjectIcon, Panel, Popup, Prop, runCommand, useSetDesign, type PopupItem } from './ui.tsx';
+import AnimationEditor, { animationEditorHover, usePlayer } from './AnimationEditor.tsx';
+import { animationPlayer } from '../../setdesign/animationPlayerInstance.ts';
 import './setPro.css';
 
 type Props = {
@@ -47,6 +49,15 @@ const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'assets', label: 'Assets' },
   { id: 'classic', label: 'Klassisch' },
 ];
+
+/** Viewport that shows the evaluated animation while playing (only this re-renders per frame). */
+const AnimatedViewport3D = forwardRef<ViewportHandle, Omit<React.ComponentProps<typeof Viewport3D>, 'ref'>>((props, ref) => {
+  const player = usePlayer();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const scene = useMemo(() => animationPlayer.displayScene(props.scene), [props.scene, player.frame, player.playing]);
+  return <Viewport3D ref={ref} {...props} scene={scene} />;
+});
+AnimatedViewport3D.displayName = 'AnimatedViewport3D';
 
 const isModelUrl = (url?: string | null) => !!url && /\.(glb|gltf|obj|fbx)(\?|#|$)/i.test(url);
 const shortcut = (id: string) => getCommand(id)?.shortcut;
@@ -113,6 +124,11 @@ const SetProWorkspace: React.FC<Props> = ({ mediaItems, references = [], shotPro
   };
 
   const tab = ui.workspaceTab;
+  const [animVisible, setAnimVisible] = useState(() => localStorage.getItem('sdx.anim.visible') !== '0');
+  const [animOpen, setAnimOpen] = useState(() => localStorage.getItem('sdx.anim.open') === '1');
+  const [animHeight, setAnimHeight] = useState(() => Number(localStorage.getItem('sdx.anim.height')) || 260);
+  useEffect(() => { localStorage.setItem('sdx.anim.visible', animVisible ? '1' : '0'); localStorage.setItem('sdx.anim.open', animOpen ? '1' : '0'); localStorage.setItem('sdx.anim.height', String(animHeight)); }, [animVisible, animOpen, animHeight]);
+  useEffect(() => { animationPlayer.attach(); }, []);
   const active = getActiveCamera(scene);
   const output = scene.output || { width: 1920, height: 1080 };
   const activeObject = ui.activeId ? findSceneObject(scene, ui.activeId) : null;
@@ -178,7 +194,7 @@ const SetProWorkspace: React.FC<Props> = ({ mediaItems, references = [], shotPro
     if (tab === 'classic') return;
     const onKeyDown = (event: KeyboardEvent) => {
       const root = rootRef.current;
-      if (!root || menu) return;
+      if (!root || menu || animationEditorHover.current) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       // Keys act on the workspace when focus is inside it, nowhere in particular, or the mouse is over it.
@@ -205,6 +221,14 @@ const SetProWorkspace: React.FC<Props> = ({ mediaItems, references = [], shotPro
         case 'orbit': viewportRef.current?.orbitStep(intent.yaw, intent.pitch); break;
         case 'zoom': viewportRef.current?.zoomStep(intent.factor); break;
         case 'menu': openMenu(intent.menu); break;
+        case 'anim':
+          if (intent.action === 'toggle') animationPlayer.toggle();
+          if (intent.action === 'step') animationPlayer.step(intent.frames ?? 1);
+          if (intent.action === 'start') animationPlayer.jumpStart();
+          if (intent.action === 'end') animationPlayer.jumpEnd();
+          if (intent.action === 'nextKey') animationPlayer.jumpKey(1);
+          if (intent.action === 'prevKey') animationPlayer.jumpKey(-1);
+          break;
         case 'ui':
           if (intent.action === 'toggleSidebar') bus.setUi({ sidebar: !bus.getUi().sidebar });
           if (intent.action === 'toggleToolbar') bus.setUi({ toolbar: !bus.getUi().toolbar });
@@ -520,6 +544,7 @@ const SetProWorkspace: React.FC<Props> = ({ mediaItems, references = [], shotPro
           <>
             <button type="button" className="sdx-btn sdx-btn--icon" title={history.undo.length ? `Rückgängig: ${history.undo[history.undo.length - 1]} (Strg+Z)` : 'Rückgängig'} disabled={!history.undo.length} onClick={() => run('edit.undo')} data-automation-id="setdesign-undo"><Undo2 size={14} /></button>
             <button type="button" className="sdx-btn sdx-btn--icon" title={history.redo.length ? `Wiederholen: ${history.redo[history.redo.length - 1]}` : 'Wiederholen'} disabled={!history.redo.length} onClick={() => run('edit.redo')} data-automation-id="setdesign-redo"><Redo2 size={14} /></button>
+            <button type="button" className={`sdx-btn sdx-btn--icon${animVisible ? ' sdx-btn--on' : ''}`} title="Animation: Zeitleiste, Dope Sheet und Graph-Editor ein-/ausblenden" onClick={() => setAnimVisible((v) => !v)} data-automation-id="setdesign-anim-visible"><Clapperboard size={14} /></button>
             <span className="sdx-topbar__meta">{output.width} × {output.height}</span>
             <button type="button" className="sdx-btn sdx-btn--primary" disabled={capturing || !active} onClick={() => void capture()} title="Aktive Kamera als Referenzframe in die Medien (F12)" data-automation-id="setdesign-topbar-capture"><Camera size={13} /> Referenzframe</button>
           </>
@@ -553,7 +578,7 @@ const SetProWorkspace: React.FC<Props> = ({ mediaItems, references = [], shotPro
                 ))}
               </div>
             </div>
-            <Viewport3D
+            <AnimatedViewport3D
               ref={viewportRef}
               scene={scene}
               ui={ui}
@@ -581,7 +606,18 @@ const SetProWorkspace: React.FC<Props> = ({ mediaItems, references = [], shotPro
                 </div>
               )}
               {toast && <div className="sdx-vp-toast" data-automation-id="setdesign-toast">{toast}</div>}
-            </Viewport3D>
+            </AnimatedViewport3D>
+            {animVisible && (
+              <AnimationEditor
+                open={animOpen}
+                onToggleOpen={() => setAnimOpen((v) => !v)}
+                height={animHeight}
+                onResize={setAnimHeight}
+                onToast={showToast}
+                scene={scene}
+                selectedIds={ui.selectedIds}
+              />
+            )}
           </div>
           {!maximized && (
             <div className="sdx-side">

@@ -25,6 +25,7 @@ export type KeyIntent =
   | { type: 'orbit'; yaw: number; pitch: number }
   | { type: 'zoom'; factor: number }
   | { type: 'menu'; menu: 'add' | 'delete' | 'shading' | 'context' }
+  | { type: 'anim'; action: 'toggle' | 'step' | 'start' | 'end' | 'nextKey' | 'prevKey'; frames?: number }
   | { type: 'ui'; action: 'rename' | 'toggleSidebar' | 'toggleToolbar' | 'maximize' | 'walk' | 'cameraFromSelection' | 'capture' | 'parentToActive' };
 
 const NUMPAD_FROM_DIGIT: Record<string, string> = {
@@ -76,6 +77,14 @@ export const resolveKey = (event: KeyInput, context: KeyContext): KeyIntent | nu
   if (key === 'F12') return { type: 'ui', action: 'capture' };
   if (mod) return null;
 
+  // Animation (Blender): Space play/pause, ←/→ frame, Shift+←/→ start/end, ↑/↓ next/previous key.
+  if (!alt && key === ' ') return { type: 'anim', action: 'toggle' };
+  if (!alt && key === 'ArrowLeft') return shift ? { type: 'anim', action: 'start' } : { type: 'anim', action: 'step', frames: -1 };
+  if (!alt && key === 'ArrowRight') return shift ? { type: 'anim', action: 'end' } : { type: 'anim', action: 'step', frames: 1 };
+  if (!alt && !shift && key === 'ArrowUp') return { type: 'anim', action: 'nextKey' };
+  if (!alt && !shift && key === 'ArrowDown') return { type: 'anim', action: 'prevKey' };
+  if (alt && (key === 'i' || event.code === 'KeyI')) return context.hasSelection ? { type: 'command', command: 'anim.clear' } : null;
+
   if (shift && key === 'a') return { type: 'menu', menu: 'add' };
   if (shift && key === 'd') return context.hasSelection ? { type: 'modal', kind: 'grab', duplicate: true } : null;
   if (shift && (key === '`' || key === '~' || key === 'f')) return { type: 'ui', action: 'walk' };
@@ -98,6 +107,7 @@ export const resolveKey = (event: KeyInput, context: KeyContext): KeyIntent | nu
     case 'x': return context.hasSelection ? { type: 'menu', menu: 'delete' } : null;
     case 'Delete': return context.hasSelection ? { type: 'command', command: 'object.delete' } : null;
     case 'h': return context.hasSelection ? { type: 'command', command: 'object.hide' } : null;
+    case 'i': return context.hasSelection ? { type: 'command', command: 'anim.key_insert' } : null;
     case 'a': return { type: 'command', command: 'select.all' };
     case 'z': return { type: 'menu', menu: 'shading' };
     case 'n': return { type: 'ui', action: 'toggleSidebar' };
@@ -110,7 +120,7 @@ export const resolveKey = (event: KeyInput, context: KeyContext): KeyIntent | nu
 
 /** Shortcut hints for the status bar (Blender shows the mouse/keys of the current mode). */
 export const STATUS_HINTS: Record<'idle' | 'modal' | 'walk', string[]> = {
-  idle: ['Klick: Auswählen', 'Mitteltaste/Alt+Ziehen: Orbit', 'Shift+Mitte: Verschieben', 'Rad: Zoom', 'G/R/S: Bewegen/Drehen/Skalieren', 'Shift+A: Hinzufügen', 'Num0: Kamera'],
+  idle: ['Klick: Auswählen', 'Mitteltaste/Alt+Ziehen: Orbit', 'Shift+Mitte: Verschieben', 'Rad: Zoom', 'G/R/S: Bewegen/Drehen/Skalieren', 'Shift+A: Hinzufügen', 'Num0: Kamera', 'I: Keyframe', 'Leertaste: Abspielen'],
   modal: ['X/Y/Z: Achse', 'Shift+Achse: Ebene', 'Zahl: exakter Wert', 'Strg: Raster', 'Enter/Klick: Bestätigen', 'Esc/Rechtsklick: Abbrechen'],
   walk: ['W/A/S/D: Gehen', 'Q/E: Runter/Hoch', 'Shift: Schneller', 'Maus: Umsehen', 'Klick/Enter: Übernehmen', 'Esc: Abbrechen'],
 };

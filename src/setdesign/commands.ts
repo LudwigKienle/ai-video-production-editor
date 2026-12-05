@@ -38,6 +38,7 @@ import { OBJECT_PARAM, asBool, asNumber, asString, asVec, ids, requireObject, ta
 import { assetMap, descendantIds, localFromWorld, localMatrix as localMatrixOf, parentOf, topLevelOf, transformFromMatrix, translateWorld, worldMatrix } from './hierarchy.ts';
 import { worldBoxes, worldCenter } from './spatial.ts';
 import { BUILDER_COMMANDS, cloneSubtree } from './builderCommands.ts';
+import { ANIMATION_COMMANDS } from './animationCommands.ts';
 
 export { asVec };
 
@@ -100,6 +101,10 @@ export type CommandServices = {
   viewportAspect?: () => number;
   /** Storyboard shots of the open project (for camera.from_shot). */
   getShots?: () => Array<{ shot: number; description?: string; lensPresetId?: string; cameraYaw?: number; cameraPitch?: number }>;
+  /** Animation playhead frame (animation player). */
+  currentFrame?: () => number;
+  /** Project / sequence frame rate. */
+  projectFps?: () => number;
 };
 
 export type CommandContext = {
@@ -1185,6 +1190,7 @@ export const SET_DESIGN_COMMANDS: SetDesignCommand[] = [
     },
   },
   ...BUILDER_COMMANDS,
+  ...ANIMATION_COMMANDS,
   {
     id: 'scene.batch',
     label: 'Mehrere Schritte',

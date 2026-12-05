@@ -357,6 +357,45 @@ export type SetDesignCameraPath = {
   easing?: 'linear' | 'smooth';
 };
 
+/** Interpolation of the segment that starts at a keyframe (Blender F-curve style). */
+export type SetDesignAnimInterpolation = 'constant' | 'linear' | 'bezier';
+/** Bezier handle type (Blender names): auto handles are recomputed when keys move. */
+export type SetDesignAnimHandleType = 'auto_clamped' | 'auto' | 'vector' | 'aligned' | 'free';
+/** Animatable property of a set design object; values use the Blender convention (Z up, degrees, mm). */
+export type SetDesignAnimPath = 'location' | 'rotation' | 'scale' | 'lens' | 'focus_distance' | 'fstop' | 'power' | 'intensity' | 'temperature';
+
+export type SetDesignAnimKey = {
+  frame: number;
+  value: number;
+  interpolation: SetDesignAnimInterpolation;
+  /** Absolute handle positions (frame, value) of the bezier tangents. */
+  handleLeft: { frame: number; value: number };
+  handleRight: { frame: number; value: number };
+  handleLeftType: SetDesignAnimHandleType;
+  handleRightType: SetDesignAnimHandleType;
+  /** Easing preset last applied to the segment that starts here (display only). */
+  easing?: string;
+};
+
+/** One animation curve: a property component (index 0..2 = x/y/z) of one object. */
+export type SetDesignAnimChannel = {
+  target: string;
+  path: SetDesignAnimPath;
+  index: number;
+  keys: SetDesignAnimKey[];
+  mute?: boolean;
+};
+
+export type SetDesignAnimation = {
+  version: 1;
+  /** Frames per second; follows the project frame rate while useProjectFps is true. */
+  fps: number;
+  useProjectFps?: boolean;
+  frameStart: number;
+  frameEnd: number;
+  channels: SetDesignAnimChannel[];
+};
+
 export type SetDesignState = {
   assets: SetDesignAsset[];
   lights: SetDesignLight[];
@@ -364,6 +403,8 @@ export type SetDesignState = {
   /** Viewport ("User Perspective") camera. */
   camera: SetDesignCamera;
   cameraPath?: SetDesignCameraPath;
+  /** Keyframe animation of objects, cameras and lights (graph editor / dope sheet). */
+  animation?: SetDesignAnimation;
   /** Scene cameras; the active one is used for camera view and reference frames. */
   cameras?: SetDesignCameraObject[];
   activeCameraId?: string | null;
@@ -2024,7 +2065,7 @@ export type ShotAnnotation = {
   updatedAt?: string;
 };
 
-export type UsageProvider = 'gemini' | 'replicate' | 'fal' | 'higgsfield' | 'byteplus' | 'ltx' | 'elevenlabs' | 'worldlabs' | 'xai' | 'sonauto' | 'sonilo' | 'local' | 'runway' | 'machgen';
+export type UsageProvider = 'gemini' | 'replicate' | 'fal' | 'higgsfield' | 'byteplus' | 'ltx' | 'elevenlabs' | 'worldlabs' | 'xai' | 'sonauto' | 'sonilo' | 'local' | 'runway' | 'machgen' | 'sandai' | 'wavespeed';
 export type UsageKind = 'image' | 'video' | 'audio' | 'edit' | 'analysis' | '3d-world' | 'other';
 export type UsageUnit = 'image' | 'second' | 'minute' | 'request' | 'clip' | 'stem';
 

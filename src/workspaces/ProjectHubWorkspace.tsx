@@ -58,6 +58,7 @@ import type { StyleReference, CharacterAgeVariant } from '../types';
 import { getLocalModel, runLocalModel, sizeForAspect } from '../services/localModelService';
 import { generateImageWithDrawThings, isDrawThingsEditModel, probeDrawThings } from '../services/drawThingsService';
 import { generateImageWithMachgen } from '../services/machgenService';
+import { MAGI2_DURATIONS, generateVideoWithMagi2 } from '../services/magi2Editor';
 import { getPreferredImageModel } from '../services/localSetupService';
 import { adaptPromptForModel, promptStyleGuide } from '../services/promptStyle';
 import PromptPreview from '../components/PromptPreview';
@@ -537,7 +538,8 @@ type FilmingVideoModel =
     | 'ltx-2.5-pro-fal'
     | 'wan-3.0-fal'
     | 'wan-3.0-prime-fal'
-    | 'higgsfield-dop-lite';
+    | 'higgsfield-dop-lite'
+    | 'magi-2';
 type LibraryAsset = {
     id: string;
     name: string;
@@ -991,6 +993,7 @@ const FILMING_VIDEO_MODELS: FilmingVideoModel[] = [
     'grok-imagine-video',
     ...(FAL_VIDEO_CATALOG.map((entry) => entry.id) as FilmingVideoModel[]),
     'higgsfield-dop-lite',
+    'magi-2',
 ];
 
 const FILMING_VIDEO_MODEL_OPTIONS: Array<{ id: FilmingVideoModel; label: string; provider: string; icon?: string; goodFor?: string; badge?: string }> = [
@@ -1023,6 +1026,7 @@ const FILMING_VIDEO_MODEL_OPTIONS: Array<{ id: FilmingVideoModel; label: string;
     { id: 'p-video', label: 'P-Video', provider: 'Replicate', goodFor: 'Flexible text/image/audio video generation with draft mode' },
     ...FAL_VIDEO_CATALOG.map((entry) => ({ id: entry.id as FilmingVideoModel, label: entry.label, provider: 'FAL', goodFor: entry.goodFor, badge: entry.badge })),
     { id: 'higgsfield-dop-lite' as FilmingVideoModel, label: DOP_ENTRY.label, provider: 'Higgsfield', goodFor: DOP_ENTRY.goodFor },
+    { id: 'magi-2', label: 'MAGI-2 1080p · $0.08/s (Sand AI / WaveSpeed)', provider: 'Sand AI', goodFor: 'Start frame (+ end frame) or the shot\'s motion reference (e.g. a Set Design clay/previs render); 4–30 s with audio; $0.08 per second' },
 ];
 
 const PROJECT_HUB_UI_PREFS_KEY = 'project_hub_ui_prefs_v1';
@@ -12731,6 +12735,8 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
         const catalogEntry = getFalVideoCatalogEntry(model) || (model === 'higgsfield-dop-lite' ? DOP_ENTRY : null);
         if (catalogEntry) return { supported: !catalogEntry.noDuration, options: catalogEntry.durations, fallback: catalogEntry.defaultDuration };
         switch (model) {
+            case 'magi-2':
+                return { supported: true, options: MAGI2_DURATIONS, fallback: 5 };
             case 'grok-imagine-video':
                 return { supported: true, options: [3, 5, 8, 10, 12, 15], fallback: 5 };
             case 'wan-2.2-i2v-fast':
@@ -13331,6 +13337,18 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
                         aspectRatio: pickCatalogAspect(catalogEntry, resolveFilmingDeliveryAspectRatio() || resolveShotEffectiveAspectRatio(shot)),
                         audio: !burstPrompt,
                         negativePrompt: klingNegative || undefined,
+                    });
+                }
+                if (activeVideoModel === 'magi-2') {
+                    // Only the shot's own motion reference (a clay / previs render you chose), never an auto-picked clip.
+                    const motionVideo = shot.motionReferenceUrl ? await getBase64FromUrl(shot.motionReferenceUrl) : undefined;
+                    return generateVideoWithMagi2(candidateMotionPrompt, {
+                        image: referencePayload || undefined,
+                        endImage: referencePayload && !motionVideo ? endFramePayload || undefined : undefined,
+                        referenceVideo: motionVideo || undefined,
+                        duration: normalizedDurationSeconds,
+                        aspectRatio: resolveFilmingDeliveryAspectRatio() || resolveShotEffectiveAspectRatio(shot),
+                        audio: !burstPrompt,
                     });
                 }
                 if (activeVideoModel === 'grok-imagine-i2v-fal') {

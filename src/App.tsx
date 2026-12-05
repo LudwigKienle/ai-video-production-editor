@@ -567,6 +567,9 @@ const DEFAULT_MODEL_RATES: CostRate[] = [
     { id: 'machgen-wan22-a14b', provider: 'machgen', model: 'Wan2.2-A14B', kind: 'video', unitCost: withMargin(0.036), unitLabel: 'second', label: 'MachGen Wan 2.2 A14B (720p)' },
     { id: 'machgen-flux2-dev', provider: 'machgen', model: 'FLUX.2-dev', kind: 'image', unitCost: withMargin(0.004), unitLabel: 'image', label: 'MachGen FLUX.2 dev ($0.004/MP)' },
     { id: 'machgen-flux2-dev-edit', provider: 'machgen', model: 'FLUX.2-dev', kind: 'edit', unitCost: withMargin(0.004), unitLabel: 'image', label: 'MachGen FLUX.2 dev edit ($0.004/MP)' },
+    // MAGI-2 (Sand AI), December 2026: $0.08 per output second on both hosts.
+    { id: 'magi-2-sandai', provider: 'sandai', model: 'magi-2', kind: 'video', unitCost: withMargin(0.08), unitLabel: 'second', label: 'MAGI-2 via Sand AI (1080p, 4-30 s)' },
+    { id: 'magi-2-wavespeed', provider: 'wavespeed', model: 'magi-2', kind: 'video', unitCost: withMargin(0.08), unitLabel: 'second', label: 'MAGI-2 Preview via WaveSpeedAI (1080p, 4-30 s)' },
     { id: 'machgen-hidream-o1', provider: 'machgen', model: 'HiDream-O1-Image', kind: 'image', unitCost: withMargin(0.003), unitLabel: 'image', label: 'MachGen HiDream O1 ($0.003/MP)' },
     { id: 'fal-hunyuan3d-v3', provider: 'fal', model: 'fal-ai/hunyuan3d-v3/image-to-3d', kind: 'edit', unitCost: withMargin(0.3), unitLabel: 'request', label: 'FAL Hunyuan3D v3 Image-to-3D' },
     { id: 'fal-trellis-2', provider: 'fal', model: 'fal-ai/trellis-2', kind: 'edit', unitCost: withMargin(0.1), unitLabel: 'request', label: 'FAL Trellis 2 Image-to-3D' },
@@ -887,6 +890,8 @@ const hasAnyLocalApiKey = () => {
         localStorage.getItem('sonauto_api_key') ||
         localStorage.getItem('sonilo_api_key') ||
         localStorage.getItem('machgen_api_key') ||
+        localStorage.getItem('sandai_api_key') ||
+        localStorage.getItem('wavespeed_api_key') ||
         localStorage.getItem('unsplash_access_key')
     );
 };

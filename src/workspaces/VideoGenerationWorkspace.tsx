@@ -42,6 +42,7 @@ import { estimateGenerationCost, formatUnitSummary, formatUsd } from '../utils/g
 import { structurePromptForModel } from '../utils/modelPromptGuides';
 import { pickVideoModel } from '../utils/modelAutoSelect';
 import { runLocalModel } from '../services/localModelService';
+import { MAGI2_ASPECT_RATIOS, MAGI2_DURATIONS, describeMagi2Cost, generateVideoWithMagi2 } from '../services/magi2Editor';
 import { MACHGEN_VIDEO_MODELS, generateVideoWithMachgen, getMachgenApiKey, type MachgenVideoModelId } from '../services/machgenService';
 import { videoSizeForAspect } from '../services/localWorkflowFill';
 import { generateCatalogVideo } from '../services/videoCatalogRouter';
@@ -115,6 +116,7 @@ type VideoModelId =
   | 'machgen-ltx-23-pro'
   | 'machgen-vidu-q3-turbo'
   | 'machgen-wan22-a14b'
+  | 'magi-2'
   | 'wan-22-5b-local'
   | 'ltx-23-local'
   | 'ltx-25-local'
@@ -179,6 +181,7 @@ const MODEL_OPTIONS: ModelOption[] = [
   { id: 'machgen-ltx-23-pro', label: 'LTX-2.3 Pro 1080p (MachGen, audio)', provider: 'MachGen', supportsImage: true, supportsEndFrame: true },
   { id: 'machgen-vidu-q3-turbo', label: 'Vidu Q3 Turbo (MachGen, audio)', provider: 'MachGen', supportsImage: true, supportsEndFrame: true },
   { id: 'machgen-wan22-a14b', label: 'Wan 2.2 A14B (MachGen)', provider: 'MachGen', supportsImage: true },
+  { id: 'magi-2', label: 'MAGI-2 1080p (Sand AI / WaveSpeed, audio, 4–30 s, $0.08/s)', provider: 'Sand AI', supportsImage: true, supportsEndFrame: true },
   { id: 'wan-22-5b-local', label: 'Wan 2.2 5B (Local)', provider: 'Local', supportsImage: true },
   { id: 'ltx-23-local', label: 'LTX-2.3 with audio (Local)', provider: 'Local', supportsImage: true },
   { id: 'ltx-25-local', label: 'LTX-2.5 with audio (Local)', provider: 'Local', supportsImage: true },
@@ -274,6 +277,7 @@ const MODEL_ASPECT_RATIOS: Record<VideoModelId, AspectRatioOption[]> = {
   'machgen-ltx-23-pro': ['16:9'],
   'machgen-vidu-q3-turbo': ['16:9', '9:16', '1:1', '4:3'],
   'machgen-wan22-a14b': ['16:9'],
+  'magi-2': MAGI2_ASPECT_RATIOS,
   'wan-22-5b-local': ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'ltx-23-local': ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'ltx-25-local': ['16:9', '9:16', '1:1', '4:3', '3:4'],
@@ -326,6 +330,7 @@ const VIDEO_MODEL_PRICING: Partial<Record<VideoModelId, VideoModelPricing>> = {
   'machgen-ltx-23-pro': { provider: 'machgen', kind: 'video', model: 'LTX-2.3-Pro' },
   'machgen-vidu-q3-turbo': { provider: 'machgen', kind: 'video', model: 'Vidu-Q3-Turbo' },
   'machgen-wan22-a14b': { provider: 'machgen', kind: 'video', model: 'Wan2.2-A14B' },
+  'magi-2': { provider: 'sandai', kind: 'video', model: 'magi-2' },
   'happy-horse-t2v-fal': { provider: 'fal', kind: 'video', model: 'alibaba/happy-horse/text-to-video' },
   'happy-horse-i2v-fal': { provider: 'fal', kind: 'video', model: 'alibaba/happy-horse/image-to-video' },
   'kling-26': { provider: 'replicate', kind: 'video', model: 'kwaivgi/kling-v2.6' },
@@ -369,6 +374,7 @@ const VIDEO_DURATION_OPTIONS: Record<VideoModelId, { supported: boolean; options
   'machgen-ltx-23-pro': { supported: true, options: MACHGEN_VIDEO_MODELS['LTX-2.3-Pro'].durations, fallback: MACHGEN_VIDEO_MODELS['LTX-2.3-Pro'].durations[0] },
   'machgen-vidu-q3-turbo': { supported: true, options: MACHGEN_VIDEO_MODELS['Vidu-Q3-Turbo'].durations, fallback: MACHGEN_VIDEO_MODELS['Vidu-Q3-Turbo'].durations[0] },
   'machgen-wan22-a14b': { supported: false, options: MACHGEN_VIDEO_MODELS['Wan2.2-A14B'].durations, fallback: MACHGEN_VIDEO_MODELS['Wan2.2-A14B'].durations[0] },
+  'magi-2': { supported: true, options: MAGI2_DURATIONS, fallback: 5 },
   'wan-22-5b-local': { supported: true, options: [2, 3, 4, 5], fallback: 5 },
   'ltx-23-local': { supported: true, options: [4, 5, 6, 8, 10, 12, 15, 20], fallback: 6 },
   'ltx-25-local': { supported: true, options: [4, 5, 6, 8, 10, 12, 15, 20], fallback: 6 },
@@ -627,7 +633,7 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
   const usesStoryboardCollageFallback = modelId === 'seedance' || isSeedanceI2V(modelId);
   const supportsElements = supportsVeoElements || supportsKlingAdvanced;
   const needsMotionRef = modelId === 'kling-motion' || (modelId === 'kling-o3-pro-fal' && klingUseReferenceVideoForO3);
-  const supportsMotionReference = needsMotionRef || modelId === 'kling-o3-pro-fal' || isSeedanceOmni(modelId);
+  const supportsMotionReference = needsMotionRef || modelId === 'kling-o3-pro-fal' || isSeedanceOmni(modelId) || modelId === 'magi-2';
   const needsAudio = modelOption?.requiresAudio === true || modelId === 'aurora-fal';
   const supportsAudioInput = modelOption?.supportsAudio === true || modelId === 'aurora-fal';
   const supportsEndFrame = modelOption?.supportsEndFrame === true || supportsKlingAdvanced;
@@ -1301,6 +1307,18 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
             aspectRatio,
           });
           break;
+        case 'magi-2':
+          // Start frame (+ end frame) or a motion / clay reference video (e.g. a Set Design previs render).
+          setStatus(`MAGI-2: ${describeMagi2Cost(normalizedDurationSeconds)} will be billed by the provider…`);
+          item = await generateVideoWithMagi2(shapedPrompt, {
+            image: reference || undefined,
+            endImage: reference && supportsEndFrame && !motionReference ? endFrameReference || undefined : undefined,
+            referenceVideo: motionReference || undefined,
+            duration: normalizedDurationSeconds,
+            aspectRatio,
+            audio: !burstMode,
+          }, (message) => setStatus(message));
+          break;
         case 'machgen-minimax-h3-turbo':
         case 'machgen-minimax-h3':
         case 'machgen-ltx-23-pro':
@@ -1798,6 +1816,9 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
                     <option value="kling-v3-pro-i2v-fal">Kling v3 Pro I2V (FAL)</option>
                     <option value="kling-v3-pro-t2v-fal">Kling v3 Pro T2V (FAL)</option>
                     <option value="kling-motion">Kling 2.6 Motion Control</option>
+                  </optgroup>
+                  <optgroup label="Sand AI">
+                    <option value="magi-2">MAGI-2 1080p · $0.08/s (Sand AI / WaveSpeed)</option>
                   </optgroup>
                   <optgroup label="MiniMax / Hailuo">
                     <option value="machgen-minimax-h3-turbo">MiniMax H3 Turbo (MachGen)</option>
