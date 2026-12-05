@@ -29,7 +29,9 @@ export type CompNodeType =
   | 'card3d'
   | 'camera3d'
   | 'depth'
-  | 'render3d';
+  | 'render3d'
+  // Float compositing node (nk/registry.ts): the class lives in params.op.
+  | 'nk';
 
 export type CompBlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'soft-light' | 'add' | 'lighten' | 'darken' | 'difference';
 
@@ -83,6 +85,7 @@ export const NODE_PORTS: Record<CompNodeType, string[]> = {
   camera3d: [],
   depth: ['input'],
   render3d: ['bg', 'depth', 'camera', 'obj1', 'obj2', 'obj3', 'obj4'],
+  nk: ['input', 'a', 'mask'],
 };
 
 /** Default params per node type (layer transform lives on the layer's merge/transform). */
@@ -140,6 +143,7 @@ export const NODE_DEFAULTS: Record<CompNodeType, Record<string, CompParamValue>>
     ambient: 0.35,
     rimIntensity: 0.8,
   },
+  nk: { op: 'Grade' },
 };
 
 let counter = 0;

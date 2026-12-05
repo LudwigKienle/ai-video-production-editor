@@ -27,6 +27,8 @@ export type FusionViewProps = {
   /** Optional: true while the shell is playing back. */
   playing?: boolean;
   onPlayingChange?(playing: boolean): void;
+  /** Optional: add a new composition to the store and make it active (exercises). */
+  onAddComp?(next: Composition): void;
 };
 
 export type FusionViewId = 'fusion' | 'ae' | 'nuke';

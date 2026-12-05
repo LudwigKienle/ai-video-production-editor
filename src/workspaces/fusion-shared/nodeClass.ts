@@ -23,7 +23,8 @@ export type CompNodeClass =
   | 'card3d'
   | 'camera3d'
   | 'depth'
-  | 'render3d';
+  | 'render3d'
+  | 'nk';
 
 /** Colour page primary grade (registered by the Color package). */
 export const GRADE_FX_ID = 'avpe.primary-grade';

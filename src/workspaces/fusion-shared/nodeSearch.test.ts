@@ -41,7 +41,12 @@ test('buildToolNode names nodes uniquely and tags fx classes', () => {
   assert.equal(read.mediaId, 'm1');
   const dot = buildToolNode(NUKE_TOOLS.find((t) => t.id === 'Dot')!, comp, ctx, { x: 0, y: 0 })!;
   assert.equal(nodeClassOf(dot), 'dot');
+  const gradeGpu = buildToolNode(NUKE_TOOLS.find((t) => t.id === 'GradeGPU')!, comp, ctx, { x: 0, y: 0 })!;
+  assert.equal(nodeClassOf(gradeGpu), 'grade');
   const grade = buildToolNode(NUKE_TOOLS.find((t) => t.id === 'Grade')!, comp, ctx, { x: 0, y: 0 })!;
-  assert.equal(nodeClassOf(grade), 'grade');
+  assert.equal(grade.type, 'nk');
+  assert.equal(grade.params.op, 'Grade');
+  assert.equal(grade.name, 'Grade1');
+  assert.equal(grade.params.gamma, 1);
   assert.equal(buildToolNode(NUKE_TOOLS.find((t) => t.id === 'Write')!, comp, ctx, { x: 0, y: 0 }), null);
 });

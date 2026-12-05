@@ -11,6 +11,9 @@ import { hasPendingCompJobs, settleCompJobs } from './compAsync';
 import { depthNodeImage, gradientDepth } from './depthNode';
 import { renderScene3d, type Scene3dObject } from './render3d';
 import { DEFAULT_CAMERA, OBJECT_PORTS, cameraSpecAt, is3dObjectType, objectSpecAt, render3dSettingsAt } from './scene3d';
+import { fromRGBA8, toRGBA8, type FImg } from './nk/image';
+import { runNkOp } from './nk/framework';
+import { getNkOp } from './nk/registry';
 
 export type MediaResolver = (mediaId: string, timeSeconds: number) => CanvasImageSource | null;
 
@@ -42,6 +45,18 @@ export type CompRenderOptions = {
 };
 
 export function renderComposition(comp: Composition, timeSeconds: number, resolveMedia: MediaResolver, options: CompRenderOptions = {}): HTMLCanvasElement {
+  return renderCompositionFloat(comp, timeSeconds, resolveMedia, options).canvas;
+}
+
+/** Float result of the rendered node: nk nodes keep scene-linear, unclamped, premultiplied pixels; other nodes are decoded from their 8-bit canvas. */
+export type CompFloatResult = { canvas: HTMLCanvasElement; float(): FImg };
+
+/**
+ * Renders the graph. Canvas nodes (media, text, merge, fx …) run in 8-bit
+ * Canvas2D; nk nodes run in float. Between the two worlds images are
+ * converted once (sRGB 8-bit ↔ linear float) and cached per node.
+ */
+export function renderCompositionFloat(comp: Composition, timeSeconds: number, resolveMedia: MediaResolver, options: CompRenderOptions = {}): CompFloatResult {
   const width = Math.max(2, Math.round(options.width ?? comp.width));
   const height = Math.max(2, Math.round(options.height ?? comp.height));
   const scale = width / comp.width;
@@ -55,6 +70,23 @@ export function renderComposition(comp: Composition, timeSeconds: number, resolv
   const input = (node: CompNode, port: string) => {
     const src = node.inputs[port];
     return src ? results.get(src) ?? null : null;
+  };
+  const floats = new Map<string, FImg>();
+  const floatOf = (id: string | null | undefined): FImg | null => {
+    if (!id) return null;
+    const cached = floats.get(id);
+    if (cached) return cached;
+    const canvas = results.get(id);
+    const c2d = canvas?.getContext('2d');
+    if (!canvas || !c2d) return null;
+    const img = fromRGBA8(c2d.getImageData(0, 0, width, height).data, width, height);
+    floats.set(id, img);
+    return img;
+  };
+  const putFloat = (ctx: CanvasRenderingContext2D, img: FImg) => {
+    const data = ctx.createImageData(width, height);
+    toRGBA8(img, data.data);
+    ctx.putImageData(data, 0, 0);
   };
 
   const rootId = options.nodeId ?? comp.outputNodeId;
@@ -78,6 +110,26 @@ export function renderComposition(comp: Composition, timeSeconds: number, resolv
       (node.inPoint === undefined || timeSeconds >= node.inPoint) &&
       (node.outPoint === undefined || timeSeconds < node.outPoint);
 
+    if (node.type === 'nk') {
+      const op = getNkOp(p.op);
+      const main = floatOf(node.inputs.input);
+      let img: FImg | null = null;
+      if (!node.enabled || !op) img = main;
+      else {
+        try {
+          img = runNkOp(op, p, { input: main, a: floatOf(node.inputs.a), mask: floatOf(node.inputs.mask) }, { w: width, h: height, scale, time: timeSeconds, fps: comp.fps });
+        } catch (error) {
+          console.warn('[nuke] ' + String(p.op) + ' failed', error);
+          img = main;
+        }
+      }
+      if (img) {
+        floats.set(id, img);
+        putFloat(ctx, img);
+      }
+      results.set(id, canvas);
+      continue;
+    }
     if (!node.enabled && node.type !== 'media' && node.type !== 'solid' && node.type !== 'text' && node.type !== 'text3d' && node.type !== 'camera3d') {
       // Disabled processing nodes pass their main input through.
       const pass = input(node, 'input') ?? input(node, 'bg');
@@ -269,7 +321,8 @@ export function renderComposition(comp: Composition, timeSeconds: number, resolv
     }
     results.set(id, canvas);
   }
-  return results.get(options.nodeId ?? comp.outputNodeId) ?? make();
+  const root = results.get(rootId) ?? make();
+  return { canvas: root, float: () => floatOf(rootId) ?? fromRGBA8(root.getContext('2d')!.getImageData(0, 0, width, height).data, width, height) };
 }
 
 /**

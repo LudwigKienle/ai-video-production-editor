@@ -5,8 +5,10 @@
  * with stacked node panels on the right and the frame range bar at the bottom.
  *
  * Shortcuts: Tab node menu, M Merge, T Transform, G Grade, B Blur, R Read,
- * O Radial, . Dot, D disable, Shift+X swap A/B, 1/2 viewer A/B, F fit,
- * Entf/⌫ delete, ←/→ frame step.
+ * O Radial, K Keyer, C ColorCorrect, P Premult, L Lens, . Dot, D disable,
+ * Shift+X swap A/B, 1/2 viewer A/B, F fit, Entf/⌫ delete, ←/→ frame step.
+ * Viewer: channel buttons incl. luminance (Y), exposure (f-stops), gamma,
+ * clip warning and pixel readout. The bin has a "Lernen" tab with exercises.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, LayoutGrid, Maximize2, X } from 'lucide-react';
@@ -43,8 +45,19 @@ import ParamEditor from '../fusion-pro/ParamEditor';
 import TimeBar from '../fusion-pro/TimeBar';
 import { isTypingTarget } from '../fusion-pro/keys';
 import { NUKE_HOTKEYS, VIEWER_CHANNELS, blendToNukeOp, nukeClassName, nukeColor, nukeInputs, type ViewerChannel } from './nukeModel';
+import { NK_CATEGORIES, getNkOp } from '../fusion-shared/nk/registry';
+import NukeLearnPanel from './NukeLearnPanel';
 
 const W = 92;
+/** nk classes without inputs (Constant, Ramp, Radial …) are placed like sources. */
+const isNkGenerator = (def: ToolDef) => def.type === 'nk' && (getNkOp(def.params?.op)?.inputs.length ?? 1) === 0;
+const TOOLBAR_IDS = ['Read', 'Merge2', 'Transform', 'Grade', 'Blur', 'Shuffle', 'Premult', 'Dot'];
+const categoryOf = (def: ToolDef) => (def.type === 'nk' ? getNkOp(def.params?.op)?.cat ?? 'Other' : 'Layer');
+const catRank = (def: ToolDef) => {
+  const index = NK_CATEGORIES.findIndex((entry) => entry.cat === categoryOf(def));
+  return index < 0 ? NK_CATEGORIES.length : index;
+};
+const CATEGORY_LABEL = (cat: string) => (cat === 'Layer' ? 'Ebenen / GPU' : NK_CATEGORIES.find((entry) => entry.cat === cat)?.label ?? cat);
 const H = 22;
 const DOT = 12;
 
@@ -59,11 +72,20 @@ const nukeLook = (node: CompNode): GraphNodeLook => {
     return { port: input.port, x: W / 2, y: 0, dir: 'top' as const, color: '#000', label: input.label || undefined };
   });
   const className = nukeClassName(node);
-  const sub = node.type === 'merge' ? `(${blendToNukeOp(node.params.blend)})` : node.name.startsWith(className) ? undefined : className;
+  const sub =
+    node.type === 'merge'
+      ? `(${blendToNukeOp(node.params.blend)})`
+      : node.type === 'nk' && node.params.op === 'Merge2'
+        ? `(${String(node.params.operation ?? 'over')})`
+        : node.name.startsWith(className)
+          ? undefined
+          : className;
   return { w: W, h: H, label: node.name, sub, color: nukeColor(node), shape: 'rect', inputs, output: node.type === 'output' ? null : { x: W / 2, y: H }, title: `${node.name} · ${className}${node.enabled ? '' : ' (deaktiviert)'}` };
 };
 
 const MAX_PANELS = 6;
+/** Bin tab survives the remount when an exercise opens a new comp. */
+let lastBinTab: 'properties' | 'learn' = 'properties';
 
 const NukeView: React.FC<FusionViewProps> = (props) => {
   const { comp, onChange, time, onTimeChange, mediaItems, resolveMedia, selectedNodeIds, onSelect } = props;
@@ -77,6 +99,15 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
   const [panels, setPanels] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ query: string; index: number } | null>(null);
+  const [exposure, setExposure] = useState(0);
+  const [gamma, setGamma] = useState(1);
+  const [clipWarning, setClipWarning] = useState(false);
+  const [readout, setReadout] = useState(true);
+  const [binTab, setBinTabState] = useState<'properties' | 'learn'>(lastBinTab);
+  const setBinTab = (tab: 'properties' | 'learn') => {
+    lastBinTab = tab;
+    setBinTabState(tab);
+  };
   const compId = comp.id;
 
   useEffect(() => {
@@ -114,7 +145,7 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
       const selected = active && active.id !== comp.outputNodeId ? active : null;
       const center = graphRef.current?.center() ?? { x: 0, y: 0 };
       const anchor = selected ? nukePos(comp, selected) : { x: center.x - W / 2, y: center.y - H / 2 };
-      let pos: NodePos = selected ? (isSourceType(def.type) ? { x: anchor.x - W - 40, y: anchor.y - 70 } : { x: anchor.x, y: anchor.y + 60 }) : anchor;
+      let pos: NodePos = selected ? (isSourceType(def.type) || isNkGenerator(def) ? { x: anchor.x - W - 40, y: anchor.y - 70 } : { x: anchor.x, y: anchor.y + 60 }) : anchor;
       if (def.cls === 'dot') pos = { x: anchor.x + W / 2 - DOT / 2, y: anchor.y + 50 };
       const occupied = (p: NodePos) => comp.nodes.some((node) => { const q = nukePos(comp, node); return Math.abs(q.x - p.x) < W && Math.abs(q.y - p.y) < H + 8; });
       for (let guard = 0; guard < 30 && occupied(pos); guard += 1) pos = { ...pos, x: pos.x + W + 20 };
@@ -123,7 +154,7 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
       let next;
       if (is3dType(node.type)) next = add3dNode(comp, node, selected?.id ?? null);
       else if (def.mask) next = attachMask(comp, node, active?.id ?? null);
-      else if (isSourceType(node.type)) next = insertNodeAfter(comp, node, null);
+      else if (isSourceType(node.type) || isNkGenerator(def)) next = insertNodeAfter(comp, node, null);
       else if (active?.id === comp.outputNodeId) {
         const upstream = active.inputs.input ?? null;
         next = upstream ? insertNodeAfter(comp, node, upstream) : connect(insertNodeAfter(comp, node, null), node.id, comp.outputNodeId, 'input');
@@ -227,7 +258,7 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
   if (a) extraWires.push({ from: a, to: { x: viewerPos.x + 20, y: viewerPos.y }, color: '#9a9a9a', label: '1', dashed: true });
   if (b) extraWires.push({ from: b, to: { x: viewerPos.x + 50, y: viewerPos.y }, color: '#9a9a9a', label: '2', dashed: true });
 
-  const results = menu ? searchTools(NUKE_TOOLS, menu.query) : [];
+  const results = menu ? (menu.query.trim() ? searchTools(NUKE_TOOLS, menu.query, 80) : [...NUKE_TOOLS].sort((x, y) => catRank(x) - catRank(y))) : [];
   const range = getRenderRange(comp);
   const nodeOptions = comp.nodes.map((node) => (
     <option key={node.id} value={node.id}>
@@ -258,6 +289,22 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
             <Columns2 size={13} /> Wipe
           </button>
           <span className="nk-spacer" />
+          <label className="nk-field nk-field--slider" title="Belichtung in Blenden (nur Anzeige)">
+            f/
+            <input type="range" min={-6} max={6} step={0.1} value={exposure} onChange={(event) => setExposure(Number(event.target.value))} onDoubleClick={() => setExposure(0)} data-automation-id="nuke-viewer-exposure" />
+            <span className="nk-field__val">{exposure > 0 ? '+' : ''}{exposure.toFixed(1)}</span>
+          </label>
+          <label className="nk-field nk-field--slider" title="Viewer-Gamma (nur Anzeige)">
+            γ
+            <input type="range" min={0.2} max={3} step={0.05} value={gamma} onChange={(event) => setGamma(Number(event.target.value))} onDoubleClick={() => setGamma(1)} data-automation-id="nuke-viewer-gamma" />
+            <span className="nk-field__val">{gamma.toFixed(2)}</span>
+          </label>
+          <button type="button" className={`nk-btn ${clipWarning ? 'nk-btn--on' : ''}`} onClick={() => setClipWarning(!clipWarning)} title="Clipping-Warnung: über 1 / unter 0 markieren" data-automation-id="nuke-viewer-clip">
+            Clip
+          </button>
+          <button type="button" className={`nk-btn ${readout ? 'nk-btn--on' : ''}`} onClick={() => setReadout(!readout)} title="Pixelwerte unter dem Mauszeiger" data-automation-id="nuke-viewer-readout">
+            Px
+          </button>
           {VIEWER_CHANNELS.map((entry) => (
             <button key={entry.id} type="button" className={`nk-btn nk-btn--ch nk-btn--${entry.id} ${channel === entry.id ? 'nk-btn--on' : ''}`} onClick={() => setChannel(entry.id)} data-automation-id={`nuke-viewer-channel-${entry.id}`} title={`Kanal ${entry.label}`}>
               {entry.label}
@@ -274,6 +321,10 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
           resolveMedia={resolveMedia}
           channel={channel}
           checker={checker}
+          exposure={exposure}
+          gamma={gamma}
+          clipWarning={clipWarning}
+          pixelReadout={readout}
           wipe={wipe && viewerB ? { nodeId: viewerB, position: wipePos, onPosition: setWipePos } : null}
           automationId="nuke-viewer-stage"
           emptyHint="Knoten wählen und 1 drücken"
@@ -291,13 +342,13 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
           <button type="button" className="nk-btn" onClick={() => setMenu({ query: '', index: 0 })} title="Knoten erstellen (Tab)" data-automation-id="nuke-tab-menu-open">
             Tab …
           </button>
-          {NUKE_TOOLS.filter((def) => ['Read', 'Merge', 'Transform', 'Grade', 'Blur', 'Dot'].includes(def.id)).map((def) => (
+          {TOOLBAR_IDS.map((id) => NUKE_TOOLS.find((def) => def.id === id)).filter((def): def is ToolDef => Boolean(def)).map((def) => (
             <button key={def.id} type="button" className="nk-btn" onClick={() => createTool(def)} title={`${def.label} (${def.short})`} data-automation-id={`nuke-create-${def.id}`} style={{ borderLeft: `3px solid ${nukeColor(buildToolNode(def, comp, { fxStack: () => [] }, { x: 0, y: 0 }) ?? getNode(comp, comp.outputNodeId)!)}` }}>
               {def.label}
             </button>
           ))}
           <span className="nk-spacer" />
-          <button type="button" className="nk-btn" onClick={swapAB} disabled={active?.type !== 'merge'} title="A/B tauschen (Shift+X)" data-automation-id="nuke-swap-ab">A↔B</button>
+          <button type="button" className="nk-btn" onClick={swapAB} disabled={!(active?.type === 'merge' || (active?.type === 'nk' && getNkOp(active.params.op)?.inputs.includes('a')))} title="A/B tauschen (Shift+X)" data-automation-id="nuke-swap-ab">A↔B</button>
           <button type="button" className="nk-btn" onClick={disable} disabled={!selectedNodeIds.length} title="Deaktivieren (D)" data-automation-id="nuke-disable">D</button>
           <button type="button" className="nk-btn" onClick={arrange} title="Automatisch anordnen" data-automation-id="nuke-arrange">Anordnen</button>
           <button type="button" className="nk-btn" onClick={() => graphRef.current?.fit()} title="Einpassen (F)" data-automation-id="nuke-fit">
@@ -355,8 +406,9 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
               />
               <div className="nk-menu__list">
                 {results.map((def, index) => (
+                  <React.Fragment key={def.id}>
+                  {!menu.query.trim() && (index === 0 || categoryOf(results[index - 1]) !== categoryOf(def)) && <div className="nk-menu__group">{CATEGORY_LABEL(categoryOf(def))}</div>}
                   <button
-                    key={def.id}
                     type="button"
                     className={`nk-menu__item ${index === menu.index ? 'nk-menu__item--on' : ''}`}
                     onMouseEnter={() => setMenu({ ...menu, index })}
@@ -369,6 +421,7 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
                     <span>{def.label}</span>
                     <small>{def.description}</small>
                   </button>
+                  </React.Fragment>
                 ))}
               </div>
             </div>
@@ -377,14 +430,28 @@ const NukeView: React.FC<FusionViewProps> = (props) => {
       </div>
       <aside className="nk-bin" data-automation-id="nuke-properties">
         <div className="nk-bin__bar">
-          <span className="nk-tag">Properties</span>
-          <span className="nk-spacer" />
-          <span className="nk-bin__count" title="Maximal offene Panels">{panels.length}/{MAX_PANELS}</span>
-          <button type="button" className="nk-btn" onClick={() => setPanels([])} title="Alle Panels schließen" data-automation-id="nuke-properties-clear">
-            <X size={12} />
+          <button type="button" className={`nk-tab ${binTab === 'properties' ? 'nk-tab--on' : ''}`} onClick={() => setBinTab('properties')} data-automation-id="nuke-bin-tab-properties">
+            Properties
           </button>
+          <button type="button" className={`nk-tab ${binTab === 'learn' ? 'nk-tab--on' : ''}`} onClick={() => setBinTab('learn')} data-automation-id="nuke-bin-tab-learn" title="Praktische Compositing-Übungen">
+            Lernen
+          </button>
+          <span className="nk-spacer" />
+          {binTab === 'properties' && (
+            <>
+              <span className="nk-bin__count" title="Maximal offene Panels">{panels.length}/{MAX_PANELS}</span>
+              <button type="button" className="nk-btn" onClick={() => setPanels([])} title="Alle Panels schließen" data-automation-id="nuke-properties-clear">
+                <X size={12} />
+              </button>
+            </>
+          )}
         </div>
-        <div className="nk-bin__body">
+        {binTab === 'learn' && (
+          <div className="nk-bin__body">
+            <NukeLearnPanel comp={comp} onAddComp={props.onAddComp} />
+          </div>
+        )}
+        <div className="nk-bin__body" hidden={binTab !== 'properties'}>
           {panels.length === 0 && <p className="pe-hint">Knoten doppelklicken oder auswählen, um seine Eigenschaften zu öffnen.</p>}
           {panels.map((id) => {
             const node = getNode(comp, id);

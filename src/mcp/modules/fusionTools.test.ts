@@ -28,6 +28,11 @@ const TOOLS = [
   'fusion_render_to_media',
   'fusion_3d_title',
   'fusion_depth_estimate',
+  'fusion_nk_nodes_list',
+  'nuke_exercise_list',
+  'nuke_exercise_load',
+  'nuke_exercise_check',
+  'fusion_lens_preset_from_json',
 ];
 
 test('fusion tools are published with schemas', async () => {
@@ -61,8 +66,11 @@ test('build a comp without the page open: create, add, connect, params, keyframe
     assert.ok(text.mergeId);
     const blur = await mcp.call('fusion_node_add', { tool: 'Blur', afterNodeId: 'Merge1' });
     assert.equal((blur.node as { class: string }).class, 'blur');
-    const grade = await mcp.call('fusion_node_add', { tool: 'Grade' });
-    assert.equal((grade.node as { class: string }).class, 'grade');
+    const gradeGpu = await mcp.call('fusion_node_add', { tool: 'GradeGPU' });
+    assert.equal((gradeGpu.node as { class: string }).class, 'grade');
+    const grade = await mcp.call('fusion_node_add', { tool: 'Grade', params: { gain: 2 } });
+    assert.equal((grade.node as { class: string; nukeClass: string }).nukeClass, 'Grade');
+    assert.equal((grade.node as { params: Record<string, unknown> }).params.gain, 2);
 
     const got = await mcp.call('fusion_comp_get', {});
     const nodes = got.nodes as Array<{ name: string; inputs: Record<string, string | null>; params: Record<string, unknown> }>;
@@ -164,6 +172,35 @@ test('3D compositing: title rig and 3D nodes via fusion_node_add', async () => {
     // Keyframe a 3D param like any other.
     const key = await mcp.call('fusion_node_set_keyframe', { nodeId: nodes.text!.id, param: 'ry', time: 1, value: 30, easing: 'ease-in-out' });
     assert.equal((key.keyframes as unknown[]).length, 1);
+  } finally {
+    mcp.dispose();
+  }
+});
+
+test('Nuke exercises via MCP: list, load start (fails), load solution (passes); lens preset applied', async () => {
+  const { ctx, state } = createTestContext();
+  const mcp = await createMcpHarness(ctx);
+  try {
+    const list = await mcp.call('nuke_exercise_list');
+    assert.ok((list.count as number) >= 9);
+    const start = await mcp.call('nuke_exercise_load', { exerciseId: 'premult-basics' });
+    const startCheck = await mcp.call('nuke_exercise_check');
+    assert.equal(startCheck.ok, false);
+    assert.equal(startCheck.exerciseId, 'premult-basics');
+    await mcp.call('nuke_exercise_load', { exerciseId: 'premult-basics', solution: true });
+    const solved = await mcp.call('nuke_exercise_check');
+    assert.equal(solved.ok, true, String(solved.message));
+    const store = state.extras[COMPOSITIONS_EXTRA] as CompStore;
+    assert.equal(store.comps.length, 2);
+    assert.ok(store.comps.some((comp) => comp.id === (start.comp as { id: string }).id));
+
+    const looks = await mcp.call('fusion_lens_preset_from_json');
+    assert.ok((looks.builtin as unknown[]).length >= 20);
+    await mcp.call('fusion_comp_create', { name: 'Lens test' });
+    const lens = await mcp.call('fusion_node_add', { tool: 'Lens' });
+    const lensId = (lens.node as { id: string }).id;
+    const applied = await mcp.call('fusion_lens_preset_from_json', { presetId: 'ana-blue', nodeId: lensId });
+    assert.equal((applied.node as { params: Record<string, unknown> }).params._preset, 'ana-blue');
   } finally {
     mcp.dispose();
   }

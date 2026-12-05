@@ -240,3 +240,62 @@
   .nk-bin { grid-column: 1; grid-row: 3; }
   .nk-time { grid-column: 1; grid-row: 4; }
 }
+
+/* Float pixel readout (Nuke viewer style: position, r g b a). */
+.cv-probe {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 10px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(20, 20, 22, 0.78);
+  backdrop-filter: blur(10px);
+  font: 500 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #d6d6d8;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.cv-probe__r { color: #ff7b72; }
+.cv-probe__g { color: #7ee787; }
+.cv-probe__b { color: #79c0ff; }
+.cv-probe__a { color: #c9c9c9; }
+
+/* nk vector knobs: one slider or r/g/b/a split (Nuke's channel button). */
+.pe-vec { position: relative; display: flex; flex-direction: column; gap: 2px; padding-right: 22px; }
+.pe-vec__split { position: absolute; right: 0; top: 2px; width: 18px; height: 18px; padding: 0; border: 1px solid var(--fx-line); border-radius: 4px; background: transparent; color: var(--fx-dim); font-size: 10px; cursor: pointer; }
+.pe-vec__split:hover { color: var(--fx-text); border-color: var(--fx-accent); }
+.pe-btn--wide { width: auto; padding: 0 10px; grid-column: 2; }
+
+/* Nuke view: viewer sliders, grouped Tab menu, bin tabs, Lernen panel */
+.nk-field--slider input[type='range'] { width: 70px; height: 14px; }
+.nk-field__val { min-width: 2.6em; font-variant-numeric: tabular-nums; color: #ddd; font-weight: 500; font-size: 10px; }
+.nk-menu__group { padding: 5px 8px 2px; color: #c9a03a; font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; border-top: 1px solid #3a3a3e; }
+.nk-tab { height: 20px; padding: 0 8px; border: 0; border-radius: 2px; background: transparent; color: var(--fx-dim); font-size: 10.5px; font-weight: 600; cursor: pointer; }
+.nk-tab--on { background: #3b3b3f; color: #e6e6e6; }
+.nk-bin__body[hidden] { display: none; }
+.nk-learn { display: flex; flex-direction: column; gap: 6px; padding: 4px 6px 10px; color: #dcdcdc; font-size: 11.5px; line-height: 1.45; }
+.nk-learn__pick { display: flex; flex-direction: column; gap: 3px; color: var(--fx-dim); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.nk-learn__pick select { height: 24px; text-transform: none; font-weight: 500; letter-spacing: 0; }
+.nk-learn__meta { display: flex; gap: 6px; align-items: center; font-size: 10px; }
+.nk-learn__level { padding: 1px 6px; border-radius: 8px; background: #3b4b3b; color: #b8e0b8; }
+.nk-learn__level--Aufbau { background: #4b463b; color: #e8d39c; }
+.nk-learn__level--Profi { background: #4b3b3b; color: #f0b0b0; }
+.nk-learn__state { color: var(--fx-dim); }
+.nk-learn__title { margin: 2px 0 0; font-size: 13px; font-weight: 650; color: #f2f2f2; }
+.nk-learn__goal { margin: 0; color: #e8e8e8; }
+.nk-learn__theory { border: 1px solid #44444a; border-radius: 4px; padding: 4px 8px; background: #2f2f33; }
+.nk-learn__theory summary { cursor: pointer; color: var(--fx-dim); font-size: 10.5px; font-weight: 600; }
+.nk-learn__theory p { margin: 4px 0 2px; }
+.nk-learn__steps { margin: 0; padding-left: 18px; list-style: decimal; display: flex; flex-direction: column; gap: 3px; }
+.nk-learn__actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.nk-learn__actions .nk-btn { height: 24px; padding: 0 10px; }
+.nk-learn__result { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 4px; border: 1px solid; }
+.nk-learn__result--ok { border-color: #4f8a4f; background: #2b3a2b; }
+.nk-learn__result--fail { border-color: #8a4f4f; background: #3a2b2b; }
+.nk-learn__result em { color: #d8c99a; font-style: normal; }
+.nk-learn__more { align-self: flex-start; border: 0; background: transparent; color: #9ab8e8; padding: 0; cursor: pointer; font-size: 10.5px; }
+.nk-learn__details { margin: 0; padding-left: 16px; list-style: disc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: #bdbdbd; }
+.pe-preset-import { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px 18px; }
+.pe-preset-import .pe-btn { flex: none; width: auto; padding: 0 10px; height: 22px; }

@@ -7,10 +7,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Composition } from '../fusion-shared/compModel';
 import { getNode } from '../fusion-shared/compModel';
-import { renderComposition, type MediaResolver } from '../fusion-shared/renderComp';
+import { renderComposition, renderCompositionFloat, type MediaResolver } from '../fusion-shared/renderComp';
+import { pixelAt, toViewRGBA8, type FImg } from '../fusion-shared/nk/image';
 import { onCompInvalidate } from '../fusion-shared/compAsync';
 
-export type ViewerChannel = 'rgb' | 'r' | 'g' | 'b' | 'a';
+export type ViewerChannel = 'rgb' | 'r' | 'g' | 'b' | 'a' | 'luma';
 
 export type CompViewerProps = {
   comp: Composition;
@@ -25,6 +26,14 @@ export type CompViewerProps = {
   automationId: string;
   /** Extra overlay (e.g. labels). */
   children?: React.ReactNode;
+  /** Viewer gain in stops (float display, like Nuke's f/stop). */
+  exposure?: number;
+  /** Viewer gamma (display only). */
+  gamma?: number;
+  /** Zebra where values leave 0..1. */
+  clipWarning?: boolean;
+  /** Show the float pixel values under the pointer. */
+  pixelReadout?: boolean;
 };
 
 const drawChecker = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
@@ -49,7 +58,11 @@ const isolate = (ctx: CanvasRenderingContext2D, width: number, height: number, c
   ctx.putImageData(image, 0, 0);
 };
 
-const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedia, channel = 'rgb', checker = false, wipe, emptyHint, automationId, children }) => {
+const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(4));
+
+const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedia, channel = 'rgb', checker = false, wipe, emptyHint, automationId, children, exposure = 0, gamma = 1, clipWarning = false, pixelReadout = false }) => {
+  const floatRef = useRef<FImg | null>(null);
+  const [probe, setProbe] = useState<{ x: number; y: number; v: [number, number, number, number] } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [box, setBox] = useState({ width: 0, height: 0 });
@@ -99,11 +112,36 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
           ctx.fillStyle = '#000';
           ctx.fillRect(0, 0, width, height);
         }
+        // Float display: exact values (HDR, alpha, negative) through viewer gain/gamma; also for any float (nk) node.
+        const floatView = node.type === 'nk' || exposure !== 0 || gamma !== 1 || clipWarning || channel !== 'rgb' || pixelReadout;
+        const paintFloat = (target: CanvasRenderingContext2D, id: string, keep: boolean) => {
+          const res = renderCompositionFloat(comp, time, resolveMedia, { width, height, nodeId: id });
+          const img = res.float();
+          if (keep) floatRef.current = img;
+          const data = target.createImageData(width, height);
+          toViewRGBA8(img, { channel, exposure, gamma, checker: checker && channel !== 'a', clipWarning }, data.data);
+          target.putImageData(data, 0, 0);
+        };
+        if (floatView) {
+          paintFloat(ctx, node.id, true);
+          if (wipe && wipeNode) {
+            const temp = document.createElement('canvas');
+            temp.width = width;
+            temp.height = height;
+            paintFloat(temp.getContext('2d')!, wipeNode.id, false);
+            const split = Math.round(Math.min(1, Math.max(0, wipe.position)) * width);
+            ctx.drawImage(temp, split, 0, width - split, height, split, 0, width - split, height);
+          }
+          setDisplay((prev) => (prev.width === cssW && prev.height === cssH ? prev : { width: cssW, height: cssH }));
+          setError(null);
+          return;
+        }
+        floatRef.current = null;
         const a = renderComposition(comp, time, resolveMedia, { width, height, nodeId: node.id });
         if (channel !== 'rgb') {
           ctx.clearRect(0, 0, width, height);
           ctx.drawImage(a, 0, 0);
-          isolate(ctx, width, height, channel);
+          if (channel !== 'luma') isolate(ctx, width, height, channel);
         } else ctx.drawImage(a, 0, 0);
         if (wipe && wipeNode) {
           const b = renderComposition(comp, time, resolveMedia, { width, height, nodeId: wipeNode.id });
@@ -118,7 +156,7 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
             tctx.fillRect(0, 0, width, height);
           }
           tctx.drawImage(b, 0, 0);
-          if (channel !== 'rgb') isolate(tctx, width, height, channel);
+          if (channel !== 'rgb' && channel !== 'luma') isolate(tctx, width, height, channel);
           ctx.drawImage(temp, split, 0, width - split, height, split, 0, width - split, height);
         }
         setDisplay((prev) => (prev.width === cssW && prev.height === cssH ? prev : { width: cssW, height: cssH }));
@@ -131,7 +169,17 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
       cancelled = true;
       window.cancelAnimationFrame(frame);
     };
-  }, [comp, node, time, resolveMedia, channel, checker, wipe, wipeNode, box, revision]);
+  }, [comp, node, time, resolveMedia, channel, checker, wipe, wipeNode, box, revision, exposure, gamma, clipWarning, pixelReadout]);
+
+  const onProbe = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const img = floatRef.current;
+    if (!pixelReadout || !img) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.floor(((event.clientX - rect.left) / Math.max(1, rect.width)) * img.w);
+    const y = Math.floor(((event.clientY - rect.top) / Math.max(1, rect.height)) * img.h);
+    if (x < 0 || y < 0 || x >= img.w || y >= img.h) return setProbe(null);
+    setProbe({ x: Math.round((x / img.w) * comp.width), y: Math.round((y / img.h) * comp.height), v: pixelAt(img, x, y) });
+  };
 
   const startWipeDrag = (event: React.PointerEvent) => {
     if (!wipe?.onPosition) return;
@@ -152,7 +200,7 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
     <div className="cv-stage" ref={stageRef} data-automation-id={automationId}>
       {node ? (
         <div className="cv-frame" style={{ width: display.width || undefined, height: display.height || undefined }}>
-          <canvas ref={canvasRef} className="cv-canvas" />
+          <canvas ref={canvasRef} className="cv-canvas" onPointerMove={onProbe} onPointerLeave={() => setProbe(null)} />
           {wipe && wipeNode && (
             <div className="cv-wipe" style={{ left: `${Math.min(1, Math.max(0, wipe.position)) * 100}%` }} onPointerDown={startWipeDrag} data-automation-id={`${automationId}-wipe-handle`} title="Wipe verschieben">
               <span className="cv-wipe__tag cv-wipe__tag--a">A</span>
@@ -164,6 +212,15 @@ const CompViewer: React.FC<CompViewerProps> = ({ comp, nodeId, time, resolveMedi
         <div className="cv-empty">{emptyHint ?? 'Kein Knoten im Viewer'}</div>
       )}
       {error && <div className="cv-error">Viewer-Fehler: {error}</div>}
+      {pixelReadout && probe && (
+        <div className="cv-probe" data-automation-id={automationId + '-pixel'}>
+          <span>x {probe.x} y {probe.y}</span>
+          <span className="cv-probe__r">{fmt(probe.v[0])}</span>
+          <span className="cv-probe__g">{fmt(probe.v[1])}</span>
+          <span className="cv-probe__b">{fmt(probe.v[2])}</span>
+          <span className="cv-probe__a">{fmt(probe.v[3])}</span>
+        </div>
+      )}
       {children}
     </div>
   );

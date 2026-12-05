@@ -251,6 +251,11 @@ Official channel: [youtube.com/@AIVideoProductionEditor](https://www.youtube.com
   export. Made with the scripted pipeline in
   [`tutorials/first-10-minutes`](tutorials/first-10-minutes/README.md).
 
+- **[Advanced compositing in the Nuke view](tutorials/nuke-compositing/README.md)** (German, text):
+  premultiplied alpha, merge math, the Grade formula, keying, linear light and
+  lens looks, with nine hands-on exercises that are also built into the app
+  (Properties Bin → Lernen).
+
 - Short product overview for a fast first impression.
 - Full Mac walkthrough: keys, script, storyboards, video generation, editing,
   grading, export.
