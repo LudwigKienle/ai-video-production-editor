@@ -39,6 +39,7 @@ import type { DialogSpec } from './photo-pro/panels.tsx';
 import { applyPendingCommits, onPendingCommit, pendingPixelKeys, photoDocs, queueDocCommit, takePendingCommits, type PendingDocCommit } from './photo-pro/documentStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
 import InpaintReferencesPanel from './photo-pro/InpaintReferencesPanel.tsx';
+import InpaintReferencesButton from './photo-pro/InpaintReferencesButton.tsx';
 import type { InpaintReference } from './photo-pro/inpaintReferences.ts';
 import PhotoCopilot, { type CopilotApi } from './photo-pro/PhotoCopilot.tsx';
 import ShotMatchPanel, { openShotMatchPanel, type ShotMatchHost } from './photo-pro/ShotMatchPanel.tsx';
@@ -3388,6 +3389,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
                         <select className="psx-select" value={inpaintModel} onChange={(e) => setInpaintModel(e.target.value as InpaintModel)} title={inpaintModelInfo(inpaintModel).goodFor} data-automation-id="photo.taskbar.model">
                           {INPAINT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                         </select>
+                        <InpaintReferencesButton model={inpaintModel} references={inpaintReferences} onChange={setInpaintReferences} mediaItems={mediaItems} disabled={Boolean(busy)} onStatus={say} />
                         <button type="button" className="psx-btn psx-btn--primary" onClick={() => void runInpaint(taskPrompt || undefined, { label: 'Generative Füllung', layerName: 'Generative Füllung', references: inpaintReferences })} data-automation-id="photo.taskbar.generate"><Sparkles size={12} /> Generieren</button>
                       </>
                     )}

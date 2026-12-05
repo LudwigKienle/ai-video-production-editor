@@ -126,3 +126,25 @@ export const buildInpaintPrompt = (model: InpaintModelId, prompt: string, refere
     'Return the edited photo only, without any magenta tint, outline or marks.',
   ].join(' ');
 };
+
+/**
+ * State of the compact "Referenzen" button in the selection taskbar: greyed out with a
+ * hint when the model takes no references, otherwise the count against the limit.
+ */
+export const inpaintReferenceButtonState = (model: string | null | undefined, count: number) => {
+  const info = inpaintModelInfo(model);
+  const limit = info.maxReferences ?? 0;
+  if (!limit) {
+    const others = INPAINT_MODELS.filter((m) => (m.maxReferences ?? 0) > 0).map((m) => m.label).join(', ');
+    return {
+      disabled: true,
+      badge: count > 0 ? String(count) : null,
+      title: `${info.label} nimmt keine Referenzbilder${count ? ` – ${count} geladene werden nicht verwendet` : ''}. Mit Referenzen: ${others}.`,
+    };
+  }
+  return {
+    disabled: false,
+    badge: count > 0 ? String(count) : null,
+    title: count ? `Referenzen (${count}/${limit}) – Person/Objekt aus den Bildern in die Auswahl übernehmen` : `Referenzbilder hinzufügen (bis ${limit}), z. B. ein Charakterblatt`,
+  };
+};
