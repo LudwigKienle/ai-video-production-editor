@@ -76,9 +76,10 @@ import { compositeDoc, createPrefixCache, flattenDoc, measureTextLayer, TEXT_LIN
 import type { CompositeEnv } from './photo-pro/compositor.ts';
 import {
   applyMaskToPixels, cloneSized, combineLayerMask, featherLayerMask, growLayerMask, hideAllMask, invertLayerMask, layerMaskLabel,
-  maskCoverage, maskPaintMode, revealAllMask, selectionCombineFor,
+  maskCoverage, maskPaintMode, maskStats, revealAllMask, selectionCombineFor,
 } from './photo-pro/layerMask.ts';
 import type { LayerMaskAction } from './photo-pro/layerMask.ts';
+import { recomposeStroke } from './photo-pro/paintCompose.ts';
 import { PHOTO_LIVE, describeDoc, describeLayer, describeLayers, layerPatchFromArgs, parseLayerMaskArgs, resolveLayer } from './photo-pro/mcpModel.ts';
 import { registerLiveCommands } from '../mcp/liveCommands';
 
@@ -667,6 +668,26 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
     const tint = quickMaskRef.current || toolRef.current === 'spot-heal' || toolRef.current === 'select-brush';
     const maskCanvas = stroke?.target === 'mask' ? stroke.working : store.get(d.selection?.pixelKey);
 
+    // Layer mask being painted: hidden parts of the layer in translucent red.
+    const maskLayer = maskEditRef.current ? getLayer(d, maskEditRef.current) : null;
+    if (maskLayer?.kind === 'raster' && maskLayer.mask && !tint) {
+      const layerMask = stroke?.target === 'layerMask' && stroke.layerId === maskLayer.id ? stroke.working : store.get(maskLayer.mask.pixelKey);
+      if (layerMask) {
+        let tmp = tintCanvasRef.current;
+        if (!tmp || tmp.width !== w || tmp.height !== h) { tmp = makeCanvas(w, h); tintCanvasRef.current = tmp; }
+        const t = ctx2d(tmp);
+        t.globalCompositeOperation = 'source-over';
+        t.clearRect(0, 0, w, h);
+        const box = { x: v.panX + maskLayer.x * v.zoom, y: v.panY + maskLayer.y * v.zoom, w: maskLayer.width * v.zoom, h: maskLayer.height * v.zoom };
+        t.fillStyle = 'rgba(255, 40, 40, 0.4)';
+        t.fillRect(box.x, box.y, box.w, box.h);
+        t.globalCompositeOperation = 'destination-out';
+        t.imageSmoothingEnabled = v.zoom < 1;
+        t.drawImage(layerMask, box.x, box.y, box.w, box.h);
+        ctx.drawImage(tmp, 0, 0, w, h);
+      }
+    }
+
     // Selection: purple quick-mask tint while painting a mask, marching ants otherwise.
     if (maskCanvas && tint) {
       let tmp = tintCanvasRef.current;
@@ -879,7 +900,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
   const hasView = Boolean(view);
   useEffect(() => { schedule({ composite: true }); }, [shownDoc, fxVersion, proxy, hiddenIds, hasView, schedule]);
   useEffect(() => { schedule({ display: true }); }, [view, vpSize.w, vpSize.h, showGrid, schedule]);
-  useEffect(() => { schedule({ overlay: true }); }, [tool, crop, quickMask, textEdit, brush.size, schedule]);
+  useEffect(() => { schedule({ overlay: true }); }, [tool, crop, quickMask, textEdit, brush.size, maskEditId, schedule]);
 
   // Marching ants: outline in screen space, recomputed when selection or view changes.
   const selectionKey = shownDoc?.selection?.pixelKey ?? null;
@@ -1111,7 +1132,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
     const target = opts.layerId ? getLayer(d, opts.layerId) : getActiveLayer(d);
     if (!target) throw new Error('Keine Ebene ausgewählt.');
     if (target.kind !== 'raster') throw new Error('Ebenenmasken gibt es nur auf Pixelebenen.');
-    if (target.locked) throw new Error('Die Ebene ist fixiert.');
+    if (target.locked && action !== 'describe') throw new Error('Die Ebene ist fixiert.');
     const layer = target;
     const label = layerMaskLabel(action, opts.amount ?? 0);
     const current = layer.mask ? store.get(layer.mask.pixelKey) : undefined;
@@ -1126,6 +1147,16 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
       dispatch({ type: 'update', id: layer.id, patch: { mask: { pixelKey, enabled } } }, label);
       return canvas;
     };
+    if (action === 'describe') {
+      // Read-only diagnosis: does revealing more of this layer change anything?
+      const mask = needMask();
+      const pixels = store.get(layer.pixelKey);
+      if (!pixels) throw new Error('Die Ebenenpixel sind nicht mehr verfügbar.');
+      const index = d.layers.findIndex((l) => l.id === layer.id);
+      const below = index > 0 ? compositeDoc(makeCanvas(d.width, d.height), d, exportEnv, 1, { layers: d.layers.slice(0, index) }) : null;
+      const stats = maskStats(pixels, below, layer, mask);
+      return { layerId: layer.id, action, label, coverage: stats.coverage, enabled: layer.mask!.enabled, offset: { x: layer.x, y: layer.y }, selectionActive: Boolean(d.selection), ...stats };
+    }
     let result: HTMLCanvasElement | null = null;
     const combine = selectionCombineFor(action);
     if (combine) {
@@ -1183,7 +1214,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
     const coverage = result ? Math.round(maskCoverage(result) * 1000) / 1000 : null;
     say(`${label}${layer.name ? ` (${layer.name})` : ''}${coverage !== null ? ` – ${Math.round(coverage * 100)} % sichtbar` : ''}.`);
     return { layerId: layer.id, action, label, coverage };
-  }, [dispatch, say, store]);
+  }, [dispatch, exportEnv, say, store]);
 
   /** UI wrapper: shows the message instead of throwing. */
   const runLayerMask = useCallback((action: LayerMaskAction, layerId?: string | null) => {
@@ -1822,46 +1853,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
   useEffect(() => { if (tool !== 'text' && textEditRef.current) finishTextEdit(); }, [tool, finishTextEdit]);
 
   // ---------- Painting ----------
-  const recompose = (st: PaintStroke, rect: Rect) => {
-    const r = clampRect(rect, st.working.width, st.working.height);
-    if (!r) return;
-    const w = ctx2d(st.working);
-    w.save();
-    w.beginPath();
-    w.rect(r.x, r.y, r.width, r.height);
-    w.clip();
-    w.globalAlpha = 1;
-    if (st.base) {
-      w.globalCompositeOperation = 'copy';
-      w.drawImage(st.base, 0, 0);
-    } else {
-      w.clearRect(r.x, r.y, r.width, r.height);
-    }
-    let src: CanvasImageSource = st.buffer;
-    let sx = 0;
-    let sy = 0;
-    if (st.clip) {
-      const tmp = makeCanvas(r.width, r.height);
-      const t = ctx2d(tmp);
-      t.drawImage(st.buffer, -r.x, -r.y);
-      t.globalCompositeOperation = 'destination-in';
-      t.drawImage(st.clip, -r.x - st.offset.x, -r.y - st.offset.y);
-      src = tmp;
-      sx = r.x;
-      sy = r.y;
-    }
-    w.globalAlpha = st.opacity;
-    if (st.mode === 'erase') w.globalCompositeOperation = 'destination-out';
-    else if (st.mode === 'dodge') w.globalCompositeOperation = 'soft-light';
-    else w.globalCompositeOperation = 'source-over';
-    w.drawImage(src, sx, sy);
-    if (st.mode === 'dodge' && st.base) {
-      w.globalAlpha = 1;
-      w.globalCompositeOperation = 'destination-in';
-      w.drawImage(st.base, 0, 0);
-    }
-    w.restore();
-  };
+  const recompose = (st: PaintStroke, rect: Rect) => recomposeStroke(st, rect);
 
   const stampDabs = (st: PaintStroke, points: Point[]) => {
     if (!points.length) return;
@@ -1890,7 +1882,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
     if (dirty) recompose(st, dirty);
     const docDirty = dabsBounds(points, st.size);
     st.bounds = unionRect(st.bounds, docDirty);
-    schedule(st.target === 'mask' ? { overlay: true } : { composite: true });
+    schedule(st.target === 'mask' ? { overlay: true } : st.target === 'layerMask' ? { composite: true, overlay: true } : { composite: true });
   };
 
   const beginPaint = (p: Point, e: React.PointerEvent): boolean => {
@@ -1921,7 +1913,9 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
       st = {
         tool: t, target: 'layerMask', mode: maskPaintMode(paintColorRef.current || fg, t === 'eraser'), layerId: layer.id, key, base, working,
         buffer: makeCanvas(working.width, working.height), offset: { x: layer.x, y: layer.y }, dab: makeDab(b.size, b.hardness, '#ffffff'),
-        size: b.size, flow: b.flow, opacity: b.opacity, clip: store.get(d.selection?.pixelKey), last: p, carry: 0, cloneOffset: null, bounds: null,
+        // No selection clip: after a generative fill the selection usually still equals the
+        // revealed area, so clipping made "einblenden" a no-op outside it (only hiding worked).
+        size: b.size, flow: b.flow, opacity: b.opacity, clip: undefined, last: p, carry: 0, cloneOffset: null, bounds: null,
       };
     } else {
       const layer = requireRaster(TOOL_INFO[t].label);
