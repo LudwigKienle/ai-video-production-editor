@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { decodeTransfer, encodeTransfer, grainField, grainLayers, renderFilmEmulationCpu, type FloatImage } from './cpu.ts';
 import { FILM_EMULATION } from './index.ts';
@@ -14,7 +17,7 @@ import {
   toneLinear,
   toneStops,
 } from './model.ts';
-import { FILM_EMULATION_PARITY } from './parity.ts';
+import { FILM_EMULATION_PARITY, parseFilmCases } from './parity.ts';
 
 /** The five looks that have to work untouched on generated footage. */
 const LOOKS = ['kodak-2383-print', 'portra-35mm-grain', 'fuji-eterna', 'night-500t', 'ai-realism-subtle'];
@@ -431,3 +434,39 @@ test('texture only leaves colour and tone alone', () => {
   const out = render(image, { processMode: 2, ...NO_TEXTURE });
   for (let i = 0; i < image.data.length; i += 1) assert.ok(Math.abs(out.data[i] - image.data[i]) < 2e-4);
 });
+
+// ---------------------------------------------------------------------------
+// Parity with the C++ OFX core (golden frames from scripts/fx-probes/film-emulation-probe.cpp)
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__');
+const golden = (name: string) => new Float32Array(readFileSync(join(fixtures, `${name}.f32`)).buffer.slice(0));
+
+test('Film Emulation parity cases mirror __fixtures__/cases.txt', () => {
+  assert.deepEqual(FILM_EMULATION_PARITY.cases, parseFilmCases(readFileSync(join(fixtures, 'cases.txt'), 'utf8')));
+});
+
+test('Film Emulation parity frame is bit-identical to the C++ probe frame', () => {
+  const input = golden('input');
+  const image = FILM_EMULATION_PARITY.image();
+  assert.equal(input.length, image.data.length);
+  for (let i = 0; i < input.length; i += 1) assert.equal(image.data[i], input[i], `component ${i}`);
+});
+
+for (const { name, params, frameIndex } of FILM_EMULATION_PARITY.cases) {
+  test(`Film Emulation CPU reference matches the C++ core: ${name}`, () => {
+    const output = FILM_EMULATION_PARITY.cpu(FILM_EMULATION_PARITY.image(), params, frameIndex);
+    const frame = golden(name);
+    assert.equal(frame.length, output.data.length);
+    let maxError = 0;
+    let worst = -1;
+    for (let i = 0; i < frame.length; i += 1) {
+      const error = Math.abs(frame[i] - output.data[i]);
+      if (!(error <= maxError)) {
+        maxError = error;
+        worst = i;
+      }
+    }
+    // Float32 pixel path (C++) vs float64 (JS); observed max error ~6e-6 (deep shadows, where the toe amplifies rounding).
+    assert.ok(maxError < 1e-4, `${name}: max error ${maxError} at component ${worst}`);
+  });
+}

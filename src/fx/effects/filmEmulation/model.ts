@@ -17,7 +17,8 @@
  *    re-exposed into the red (and a little green) layer before the curve.
  *
  * The curves are parametric models, not measured sensitometry. The C++ OFX
- * core is still v2.1; see README "Film Emulation v3".
+ * core (FilmEmulationCore.cpp) is a port of this file and cpu.ts; golden
+ * frames from it are checked in filmEmulation.test.ts. Change both together.
  */
 
 const F = Math.fround;

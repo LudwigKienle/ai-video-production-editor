@@ -106,7 +106,7 @@ export const FILM_EMULATION: FxDefinition = {
   version: '3.0.0',
   category: 'film',
   description:
-    'Negative/print film process for camera and AI footage (v3): tone curves in stops around 18 % grey so mid-tones keep their brightness, dye-layer colour without mid-tone desaturation, skin protection, red-orange halation and bloom at bright edges only, three-octave grain exposed in density, dust, scratches and gate weave. Same parameter ids as the OFX plugin; the v3 maths is not ported to the OFX core yet, and temporal AI reconstruction stays OFX-only.',
+    'Negative/print film process for camera and AI footage (v3): tone curves in stops around 18 % grey so mid-tones keep their brightness, dye-layer colour without mid-tone desaturation, skin protection, red-orange halation and bloom at bright edges only, three-octave grain exposed in density, dust, scratches and gate weave. Same parameter ids and maths as the OFX plugin (v3 core); temporal AI reconstruction stays OFX-only.',
   ofxIdentifier: 'com.buckswood.film.emulation',
   groups: [
     { id: 'process', label: 'Input & Process' },

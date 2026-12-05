@@ -1,8 +1,10 @@
-// Generates Film Emulation (v2.1) reference frames from the original C++ core.
+// Generates Film Emulation v3 reference frames from the C++ OFX core
+// (FilmEmulationCore.cpp in buckswood-post-plugins).
 //
-// Build flags matter (see README): -ffp-contract=off keeps every float op a
-// plain IEEE op (no FMA fusion), and the sinf() below replaces the libm one so
-// the sin-based grain/dust hash is platform independent.
+// Build with -ffp-contract=off (see README) so the synthetic frame below is
+// built from plain IEEE float ops (no FMA fusion) and matches the TypeScript
+// image bit for bit. The grain / dust hash is integer maths, so no libm call
+// decides a hash value any more.
 #include "FilmEmulationCore.h"
 #include <algorithm>
 #include <cmath>
@@ -14,17 +16,8 @@
 #include <vector>
 using namespace buckswood_film;
 
-// Correctly rounded sinf. Apple's libm sinf is only faithfully rounded (~17 % of
-// results differ by 1 ulp from glibc / the JS reference), which flips the
-// fract(sin(x) * 43758.5453) hash of the core. Interposing this keeps the core
-// math untouched but makes the goldens host independent. Build with
-// -DFX_PROBE_NATIVE_SINF to see the host libm variant.
-#ifndef FX_PROBE_NATIVE_SINF
-extern "C" float sinf(float x) { return static_cast<float>(std::sin(static_cast<double>(x))); }
-#endif
-
 static const int W = 40, H = 24;
-struct Img : Sampler {
+struct Img final : Sampler {
   std::vector<float> d;
   Img() : d(W * H * 4) {
     for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
@@ -38,7 +31,7 @@ struct Img : Sampler {
     }
   }
   // Same as the OFX FloatSampler (BuckswoodFilmEmulationOFX.cpp): bilinear,
-  // transparent black outside the frame.
+  // transparent black outside the frame. `final` so the core calls it directly.
   Pixel sample(float x, float y) const override {
     if (x < 0.f || x > float(W - 1) || y < 0.f || y > float(H - 1)) return Pixel{0.f, 0.f, 0.f, 0.f};
     int x0 = int(x), y0 = int(y);
@@ -70,6 +63,7 @@ static bool looksBlank(const Img& img) {
 int main(int argc, char** argv) {
   if (argc < 3) { std::fprintf(stderr, "usage: probe cases.txt outDir\n"); return 1; }
   std::ifstream in(argv[1]); std::string outDir = argv[2]; std::string line; Img img;
+  { FILE* fp = std::fopen((outDir + "/input.f32").c_str(), "wb"); std::fwrite(img.d.data(), 4, img.d.size(), fp); std::fclose(fp); }
   while (std::getline(in, line)) {
     if (line.empty() || line[0] == '#') continue;
     std::istringstream ss(line); std::string name; ss >> name; std::map<std::string, double> kv; std::string tok;
@@ -77,37 +71,37 @@ int main(int argc, char** argv) {
     // Same conversion as the OFX host glue: double param -> static_cast<float>.
     auto g = [&](const char* k, double def) { return static_cast<float>(kv.count(k) ? kv[k] : def); };
     auto gi = [&](const char* k, int def) { return kv.count(k) ? int(kv[k]) : def; };
-    Controls c{};
-    c.inputSpace = gi("inputSpace", 1); c.stockPreset = gi("stockPreset", 8); c.printPreset = gi("printPreset", 6);
-    c.processMode = gi("processMode", 0); c.grainProfile = gi("grainProfile", 3); c.halationProfile = gi("halationProfile", 2);
-    c.bloomProfile = gi("bloomProfile", 2); c.grainMode = gi("grainMode", 1); c.viewMode = gi("viewMode", 0);
-    c.exposure = g("exposure", 0.0); c.pushPull = g("pushPull", 0.0); c.density = g("density", 0.18); c.contrast = g("contrast", 1.0);
-    c.developerContrast = g("developerContrast", 0.10); c.developerGamma = g("developerGamma", 0.0);
-    c.colorSeparation = g("colorSeparation", 0.30); c.colorBoost = g("colorBoost", 0.04); c.saturation = g("saturation", 0.94);
-    c.temperature = g("temperature", 0.0); c.tint = g("tint", 0.0); c.subtractiveColor = g("subtractiveColor", 0.34);
-    c.interlayer = g("interlayer", 0.34); c.neutralizeCurves = g("neutralizeCurves", 0.0); c.bleachBypass = g("bleachBypass", 0.0);
-    c.filmCompression = g("filmCompression", 0.38); c.compressionWhitePoint = g("compressionWhitePoint", 1.08);
-    c.compressionRange = g("compressionRange", 0.55); c.compressionColorDensity = g("compressionColorDensity", 0.48);
-    c.expandBlackPoint = g("expandBlackPoint", 0.0); c.expandWhitePoint = g("expandWhitePoint", 0.0);
-    c.printerCyan = g("printerCyan", 0.0); c.printerMagenta = g("printerMagenta", 0.0); c.printerYellow = g("printerYellow", 0.0);
-    c.highlightRolloff = g("highlightRolloff", 0.62); c.blackLift = g("blackLift", 0.0);
-    c.halation = g("halation", 0.12); c.halationLocal = g("halationLocal", 0.70); c.halationGlobal = g("halationGlobal", 0.18);
-    c.halationRedShift = g("halationRedShift", 0.72); c.bloom = g("bloom", 0.05); c.bloomThreshold = g("bloomThreshold", 0.78);
-    c.bloomSpread = g("bloomSpread", 0.42); c.grain = g("grain", 0.18); c.grainSize = g("grainSize", 0.85);
-    c.grainShadows = g("grainShadows", 0.70); c.grainMidtones = g("grainMidtones", 0.55); c.grainHighlights = g("grainHighlights", 0.42);
-    c.grainChroma = g("grainChroma", 0.26); c.filmResolution = g("filmResolution", 0.82); c.gateWeave = g("gateWeave", 0.04);
-    c.dust = g("dust", 0.0); c.scratches = g("scratches", 0.0); c.flicker = g("flicker", 0.0); c.filmBreath = g("filmBreath", 0.08);
-    c.temporalReconstruction = g("temporalReconstruction", 0.0); c.temporalStability = g("temporalStability", 0.62);
-    c.temporalMotionGuard = g("temporalMotionGuard", 0.82); c.skinProtect = g("skinProtect", 0.72); c.outputMix = g("outputMix", 0.75);
+    // Defaults = the v3 defaults of the core (same as FILM_DEFAULT_CONTROLS in model.ts).
+    Controls c = defaultControls();
+    c.inputSpace = gi("inputSpace", c.inputSpace); c.stockPreset = gi("stockPreset", c.stockPreset); c.printPreset = gi("printPreset", c.printPreset); c.processMode = gi("processMode", c.processMode);
+    c.grainProfile = gi("grainProfile", c.grainProfile); c.halationProfile = gi("halationProfile", c.halationProfile); c.bloomProfile = gi("bloomProfile", c.bloomProfile);
+    c.grainMode = gi("grainMode", c.grainMode); c.viewMode = gi("viewMode", c.viewMode); c.exposure = g("exposure", c.exposure); c.pushPull = g("pushPull", c.pushPull);
+    c.density = g("density", c.density); c.contrast = g("contrast", c.contrast); c.developerContrast = g("developerContrast", c.developerContrast); c.developerGamma = g("developerGamma", c.developerGamma);
+    c.colorSeparation = g("colorSeparation", c.colorSeparation); c.colorBoost = g("colorBoost", c.colorBoost); c.saturation = g("saturation", c.saturation);
+    c.temperature = g("temperature", c.temperature); c.tint = g("tint", c.tint); c.subtractiveColor = g("subtractiveColor", c.subtractiveColor); c.interlayer = g("interlayer", c.interlayer);
+    c.neutralizeCurves = g("neutralizeCurves", c.neutralizeCurves); c.bleachBypass = g("bleachBypass", c.bleachBypass); c.filmCompression = g("filmCompression", c.filmCompression);
+    c.compressionWhitePoint = g("compressionWhitePoint", c.compressionWhitePoint); c.compressionRange = g("compressionRange", c.compressionRange); c.compressionColorDensity = g("compressionColorDensity", c.compressionColorDensity);
+    c.expandBlackPoint = g("expandBlackPoint", c.expandBlackPoint); c.expandWhitePoint = g("expandWhitePoint", c.expandWhitePoint); c.printerCyan = g("printerCyan", c.printerCyan);
+    c.printerMagenta = g("printerMagenta", c.printerMagenta); c.printerYellow = g("printerYellow", c.printerYellow); c.highlightRolloff = g("highlightRolloff", c.highlightRolloff);
+    c.blackLift = g("blackLift", c.blackLift); c.halation = g("halation", c.halation); c.halationLocal = g("halationLocal", c.halationLocal); c.halationGlobal = g("halationGlobal", c.halationGlobal);
+    c.halationRedShift = g("halationRedShift", c.halationRedShift); c.bloom = g("bloom", c.bloom); c.bloomThreshold = g("bloomThreshold", c.bloomThreshold);
+    c.bloomSpread = g("bloomSpread", c.bloomSpread); c.grain = g("grain", c.grain); c.grainSize = g("grainSize", c.grainSize); c.grainShadows = g("grainShadows", c.grainShadows);
+    c.grainMidtones = g("grainMidtones", c.grainMidtones); c.grainHighlights = g("grainHighlights", c.grainHighlights); c.grainChroma = g("grainChroma", c.grainChroma);
+    c.filmResolution = g("filmResolution", c.filmResolution); c.gateWeave = g("gateWeave", c.gateWeave); c.dust = g("dust", c.dust); c.scratches = g("scratches", c.scratches);
+    c.flicker = g("flicker", c.flicker); c.filmBreath = g("filmBreath", c.filmBreath); c.temporalReconstruction = g("temporalReconstruction", c.temporalReconstruction);
+    c.temporalStability = g("temporalStability", c.temporalStability); c.temporalMotionGuard = g("temporalMotionGuard", c.temporalMotionGuard); c.skinProtect = g("skinProtect", c.skinProtect);
+    c.outputMix = g("outputMix", c.outputMix);
     const bool guard = gi("adjustmentLayerGuard", 1) != 0;
 
     FrameInfo f{W, H, gi("frameIndex", 0)};
     auto st = FilmEmulationCore::prepare(f, c);
     std::vector<float> out(W * H * 4, 0.0f);
     if (!(guard && looksBlank(img))) {
+      // Halation / bloom pre-pass over the whole frame, then the per pixel look.
+      // No temporal context: single-frame path (temporal reconstruction is a no-op).
+      OpticsBuffers optics = FilmEmulationCore::buildOptics(img, 0, 0, W, H, c, st);
       for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
-        // No temporal context: single-frame path (temporal reconstruction is a no-op).
-        Pixel p = FilmEmulationCore::processPixel(img, x, y, f, c, st, nullptr);
+        Pixel p = FilmEmulationCore::processPixel(img, x, y, f, c, st, nullptr, &optics);
         float* o = &out[(y * W + x) * 4]; o[0] = p.r; o[1] = p.g; o[2] = p.b; o[3] = p.a;
       }
     }

@@ -75,22 +75,22 @@ clang++ -std=c++17 -O2 -I"$T" scripts/fx-probes/photorealizer-probe.cpp "$T/Phot
 Keep `cases.txt` and the `cases` array in each effect's `parity.ts` in sync
 (the tests check this).
 
-## Film Emulation (v2.1 OFX core only)
+## Film Emulation (v3)
 
-The editor's Film Emulation is v3 since 2026-12 (`src/fx/effects/filmEmulation`):
-new tone, colour, grain and halation maths that exists only in TypeScript/WebGL.
-It has no C++ counterpart, so there are no golden frames; its parity check is
-CPU reference vs WebGL on `fx-lab.html`. `film-emulation-probe.cpp` still builds
-against the v2.1 OFX core and is kept for the day v3 is ported to
-`FilmEmulationCore.cpp` (then: new `cases.txt` + goldens as for the other effects).
+Needs the v3 port of the OFX core (`FilmEmulationCore.cpp`, branch
+`feat/film-emulation-v3` of buckswood-post-plugins or later). The probe runs the
+halation / bloom pre-pass (`buildOptics`, two separable gaussian blurs over the
+whole frame) and then the per pixel look, single-frame path (no temporal
+context), sampler = OFX `FloatSampler`. It also writes `input.f32` so the test
+can check the TS frame bit-exactly; `-ffp-contract=off` keeps that frame free
+of FMA fusion.
 
-Notes for the v2.1 probe: single-frame path (no temporal context), sampler = OFX
-`FloatSampler`, `-ffp-contract=off` and the probe's own correctly rounded `sinf()`
-keep its output host independent.
+`cases.txt` is `FILM_EMULATION_CASES_TEXT` from `parity.ts`, written verbatim:
 
 ```bash
+node -e "import('./src/fx/effects/filmEmulation/parity.ts').then((m) => require('fs').writeFileSync('src/fx/effects/filmEmulation/__fixtures__/cases.txt', m.FILM_EMULATION_CASES_TEXT))"
 B=~/Projekte/03_Code/Bucks-post-plugins+/buckswood-post-plugins/Buckswood_Film_Emulation
 T=$(mktemp -d)
 clang++ -std=c++17 -O2 -ffp-contract=off -I"$B/include" scripts/fx-probes/film-emulation-probe.cpp "$B/src/FilmEmulationCore.cpp" -o "$T/film-probe"
-"$T/film-probe" <cases.txt> <output-dir>
+"$T/film-probe" src/fx/effects/filmEmulation/__fixtures__/cases.txt src/fx/effects/filmEmulation/__fixtures__
 ```

@@ -3,8 +3,10 @@
  * set of parameter cases, rendered by the CPU reference. The FX lab page
  * (fx-lab.html) renders the same cases through WebGL and compares.
  *
- * v3 has no C++ counterpart yet, so there are no golden frames from the OFX
- * core (the v2.1 goldens were removed together with the v2.1 maths).
+ * The same cases are rendered by the C++ OFX core (FilmEmulationCore.cpp,
+ * v3 port) into `__fixtures__/*.f32` via scripts/fx-probes/film-emulation-probe.cpp;
+ * the tests check the CPU reference against those frames. `__fixtures__/cases.txt`
+ * is FILM_EMULATION_CASES_TEXT verbatim (the tests check that too).
  *
  * Known: `halation-extreme` lands just above the lab's 2 % limit in two deep
  * shadow pixels (the blur passes are half-float targets; with every halation
