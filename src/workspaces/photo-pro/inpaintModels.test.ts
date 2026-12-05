@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { INPAINT_MODELS, INPAINT_REFERENCE_MODEL_IDS, buildInpaintPrompt, defaultInpaintResolution, inpaintModelInfo, inpaintReferenceLimit, isInpaintModelId, supportsInpaintReferences } from './inpaintModels.ts';
+import { INPAINT_MODELS, INPAINT_REFERENCE_MODEL_IDS, buildInpaintPrompt, defaultInpaintResolution, inpaintModelInfo, inpaintReferenceButtonState, inpaintReferenceLimit, isInpaintModelId, supportsInpaintReferences } from './inpaintModels.ts';
 
 test('every model has a unique id and a mask mode', () => {
   const ids = INPAINT_MODELS.map((m) => m.id);
@@ -59,4 +59,19 @@ test('references: which models take them and how the prompt names them', () => {
   assert.match(masked, /Image 2 \("Rolando"\) is a reference/);
   // Models without reference input never mention them.
   assert.equal(buildInpaintPrompt('flux-pro-fill-fal', 'x', [{ name: 'r' }]), 'x');
+});
+
+test('taskbar reference button: badge, limit and greyed-out hint', () => {
+  assert.deepEqual(inpaintReferenceButtonState('seedream-v55-fal', 0).disabled, false);
+  assert.equal(inpaintReferenceButtonState('seedream-v55-fal', 0).badge, null);
+  assert.match(inpaintReferenceButtonState('seedream-v55-fal', 0).title, /bis 6/);
+  const two = inpaintReferenceButtonState('seedream-v55-fal', 2);
+  assert.equal(two.badge, '2');
+  assert.match(two.title, /2\/6/);
+  const off = inpaintReferenceButtonState('flux-pro-fill-fal', 2);
+  assert.equal(off.disabled, true);
+  assert.equal(off.badge, '2', 'loaded references stay visible on the badge');
+  assert.match(off.title, /FLUX Pro Fill nimmt keine Referenzbilder – 2 geladene werden nicht verwendet/);
+  assert.match(off.title, /Seedream 5\.5/);
+  assert.equal(inpaintReferenceButtonState('bria-eraser-fal', 0).disabled, true);
 });
