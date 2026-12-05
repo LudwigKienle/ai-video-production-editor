@@ -32,6 +32,10 @@ export type PhotoAiLiveProps = {
   busy: string | null;
   statusRef: { current: string | null | undefined };
   docRef: { current: DocLike };
+  /** Id of the active document (the one a fill starts on). */
+  activeDocId?: () => string | null;
+  /** Layer count of a document from the shared store (-1 = not open); survives a page remount. */
+  docLayerCount?: (docId: string | null) => number;
   /** Reference images in the generative fill panel. */
   inpaintReferences: InpaintReference[]; setInpaintReferences: (v: InpaintReference[]) => void;
   runInpaint: (prompt: string | undefined, opts: { label: string; layerName: string; references?: InpaintReference[] }) => Promise<boolean>;
@@ -53,8 +57,13 @@ export function usePhotoAiLiveCommands(props: PhotoAiLiveProps): void {
     return doc;
   };
   const layerCount = () => latest.current.docRef.current?.layers.length ?? 0;
-  const failIfUnchanged = (before: number, fallback: string) => {
-    if (layerCount() <= before) throw new Error(latest.current.statusRef.current || fallback);
+  /** Status text, unless it is a success message (that must never come back as an error). */
+  const failureReason = (fallback: string) => {
+    const status = latest.current.statusRef.current;
+    return status && !/ fertig\b/.test(status) ? status : fallback;
+  };
+  const failIfUnchanged = (before: number, fallback: string, count: () => number = layerCount) => {
+    if (count() <= before) throw new Error(failureReason(fallback));
   };
 
   useLivePage('photo_ai', {
@@ -108,14 +117,18 @@ export function usePhotoAiLiveCommands(props: PhotoAiLiveProps): void {
         const limit = inpaintReferenceLimit(model);
         if (references.length && !limit) throw new Error(`${inpaintModelInfo(model).label} takes no reference images; clear them (referenceImages: []) or pick a model that does.`);
         if (references.length > limit) throw new Error(`${inpaintModelInfo(model).label} takes at most ${limit} reference images.`);
-        const before = layerCount();
+        // Count on the document the fill starts on, read from the shared store: the page may
+        // remount or another tab may become active while the model runs.
+        const docId = latest.current.activeDocId?.() ?? null;
+        const countTarget = () => (docId && latest.current.docLayerCount ? latest.current.docLayerCount(docId) : layerCount());
+        const before = countTarget();
         const ok = heal
           ? await latest.current.handleHeal()
           : await latest.current.runInpaint(String(args.prompt ?? latest.current.inpaintPrompt ?? ''), { label: 'Generative Füllung', layerName: 'Generative Füllung', references });
-        if (!ok) throw new Error(latest.current.statusRef.current || 'Generative fill failed.');
+        if (!ok) throw new Error(failureReason('Generative fill failed.'));
         await waitForCommit();
-        failIfUnchanged(before, 'Generative fill added no layer.');
-        return { model, resolution: latest.current.resolution, layers: layerCount(), references: references.map(({ name }) => name) };
+        failIfUnchanged(before, `Generative fill finished, but the layer did not reach document ${docId ?? '(none)'}.`, countTarget);
+        return { model, resolution: latest.current.resolution, docId, layers: countTarget(), references: references.map(({ name }) => name) };
       },
       /** Grow the canvas on every side and select the new border (no AI). */
       expand_canvas: (args) => {

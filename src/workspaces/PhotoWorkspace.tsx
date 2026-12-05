@@ -36,7 +36,7 @@ import LayersPanel from './photo-pro/LayersPanel.tsx';
 import { AdjustmentsPanel, PropertiesPanel } from './photo-pro/PropertiesPanel.tsx';
 import { ColorPanel, Dialog, HistoryPanel, SwatchesPanel } from './photo-pro/panels.tsx';
 import type { DialogSpec } from './photo-pro/panels.tsx';
-import { photoDocs } from './photo-pro/documentStore.ts';
+import { applyPendingCommits, onPendingCommit, pendingPixelKeys, photoDocs, queueDocCommit, takePendingCommits, type PendingDocCommit } from './photo-pro/documentStore.ts';
 import { usePhotoAiLiveCommands } from './photo-pro/usePhotoAiLiveCommands';
 import InpaintReferencesPanel from './photo-pro/InpaintReferencesPanel.tsx';
 import type { InpaintReference } from './photo-pro/inpaintReferences.ts';
@@ -118,6 +118,13 @@ const INPAINT_MODEL_STORAGE_KEY = 'photo_inpaint_model_v2';
 type Resolution = '1K' | '2K' | '4K' | 'match_input_image' | '0.5 MP' | '1 MP' | '2 MP' | '4 MP';
 
 type Session = { id: string; history: History<PhotoDoc> };
+
+/** Commits one queued step (generative fill result …) to its document's history. */
+const applyQueuedStep = (session: Session, step: PendingDocCommit<DocAction>): Session => {
+  const cur = currentState(session.history);
+  const next = docReducer(cur, step.action);
+  return next === cur ? session : { ...session, history: commit(session.history, next, step.label) };
+};
 type FlyPanel = 'history' | 'fx' | 'generative' | 'neural' | null;
 type DockState = {
   showColor: boolean;
@@ -216,7 +223,13 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
   const store = persisted.store;
 
   // ---------- Documents & history ----------
-  const [sessions, setSessions] = useState<Session[]>(() => persisted.sessions);
+  // Steps queued while no page was mounted (a fill finishing after a page switch) apply now.
+  const [sessions, setSessions] = useState<Session[]>(() => {
+    const queued = takePendingCommits<DocAction>(persisted);
+    if (!queued.length) return persisted.sessions;
+    persisted.sessions = applyPendingCommits(persisted.sessions, queued, applyQueuedStep).sessions;
+    return persisted.sessions;
+  });
   const [activeId, setActiveId] = useState<string | null>(() => persisted.activeId);
   const [views, setViews] = useState<Record<string, View>>(() => persisted.views);
   useEffect(() => {
@@ -379,9 +392,22 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
   const handleUndo = useCallback(() => setHistory(undo), [setHistory]);
   const handleRedo = useCallback(() => setHistory(redo), [setHistory]);
 
+  // Async results are committed by document id through the shared queue, so they
+  // reach the right document even if the page remounted or another tab is active.
+  useEffect(() => {
+    const drain = () => {
+      const queued = takePendingCommits<DocAction>(persisted);
+      if (!queued.length) return;
+      if (queued.some((step) => step.docId === activeIdRef.current)) setLiveDoc(null);
+      setSessions((prev) => applyPendingCommits(prev, queued, applyQueuedStep).sessions);
+    };
+    drain();
+    return onPendingCommit(persisted, drain);
+  }, [persisted]);
+
   // Garbage-collect pixels no history state references; trim history over budget.
   useEffect(() => {
-    const live = new Set<string>(pinnedRef.current);
+    const live = new Set<string>([...pinnedRef.current, ...pendingPixelKeys(persisted)]);
     for (const s of sessions) for (const entry of s.history.entries) docPixelKeys(entry.state, live);
     if (clipboardRef.current) { /* clipboard canvas lives outside the store */ }
     store.gc(live);
@@ -1357,6 +1383,8 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
   const runInpaint = useCallback(async (promptOverride: string | undefined, opts: { label: string; layerName: string; docOverride?: PhotoDoc; model?: InpaintModel; references?: InpaintReference[] } = { label: 'Generative Füllung', layerName: 'Generative Füllung' }): Promise<boolean> => {
     const d = opts.docOverride ?? docRef.current;
     if (!d) return false;
+    // The result goes to this document, even if the page remounts or the tab changes meanwhile.
+    const targetDocId = activeIdRef.current;
     const mask = store.get(d.selection?.pixelKey);
     if (!d.selection || !mask) { say('Zuerst eine Auswahl erstellen (oder im Maskierungsmodus malen).'); return false; }
     const model = opts.model ?? inpaintModel;
@@ -1448,7 +1476,9 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
       // Keep only the selected area (slightly feathered) so the rest stays untouched.
       c.globalCompositeOperation = 'destination-in';
       c.drawImage(featherMask(mask, 1.5), 0, 0);
-      dispatch({ type: 'add', layer: makeRasterLayer(uid('L'), opts.layerName, key, d.width, d.height) }, opts.label);
+      const action: DocAction = { type: 'add', layer: makeRasterLayer(uid('L'), opts.layerName, key, d.width, d.height) };
+      if (targetDocId) queueDocCommit(persisted, { docId: targetDocId, action, label: opts.label, pixelKeys: [key] });
+      else dispatch(action, opts.label);
       say(`${opts.label} fertig (${inpaintModelInfo(model).label}${refs.length ? `, ${refs.length} Referenz${refs.length > 1 ? 'en' : ''}` : ''}) – als neue Ebene eingefügt.`);
       return true;
     } catch (e) {
@@ -1457,7 +1487,7 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
     } finally {
       setBusy(null);
     }
-  }, [dispatch, ensureSmartFilters, exportEnv, inpaintModel, inpaintPrompt, inpaintSampling, resolution, say, store]);
+  }, [dispatch, ensureSmartFilters, exportEnv, inpaintModel, inpaintPrompt, inpaintSampling, persisted, resolution, say, store]);
 
   const handleHeal = useCallback(() => runInpaint('Reconstruct the masked area seamlessly.', { label: 'Bereichsreparatur', layerName: 'Reparatur' }), [runInpaint]);
 
@@ -2824,6 +2854,12 @@ const PhotoWorkspace: React.FC<PhotoWorkspaceProps> = ({ onAddGeneratedMedia, me
     neuralIntensity, setNeuralIntensity, neuralPrompt, setNeuralPrompt, neuralReference, setNeuralReference,
     inpaintReferences, setInpaintReferences,
     neuralPresets: NEURAL_PRESETS, busy, statusRef, docRef,
+    activeDocId: () => activeIdRef.current,
+    docLayerCount: (id) => {
+      // Read the shared store, not this instance's state: it stays right after a remount.
+      const shared = photoDocs<Session, View>().sessions.find((s) => s.id === id);
+      return shared ? currentState(shared.history).layers.length : -1;
+    },
     runInpaint, handleHeal, expandCanvas, expandAndFill, applyNeuralPreset, resizeImage, exportFlattened,
   });
 
