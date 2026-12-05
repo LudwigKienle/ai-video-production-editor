@@ -39,9 +39,10 @@ filmmakers and developers find it.
 | --- | --- |
 | **One production loop** | Script → Director pass → Concept & casting → Storyboard → Filming → Review → Edit → Color → Deliver, with a Studio Agent that can run phases for you. |
 | **Best model per shot** | Pick a model, or choose **Auto** and let the studio route people to Nano Banana / GPT Image 2, creatures to Krea 2, environments to Seedream 5 Pro, typography to Ideogram, dialogue to Veo 3.1, performance to Kling v3, action and long takes to Seedance 2.5. |
-| **Real post tools** | DaVinci-style page bar (Media, Cut, Edit, Fusion, Color, Fairlight, Deliver), colour wheels baked into 3D LUTs, waveform and histogram scopes, offline auto-cut (silence, scenes, filler words). |
+| **Real post tools** | DaVinci-style page bar (Media, Cut, Edit, Fusion, Color, Fairlight, Deliver), colour wheels baked into 3D LUTs, waveform and histogram scopes, a GPU effects engine (film emulation, optics, AI photorealizer, ACES 1.3) that looks the same in preview and export, a Photoshop-style photo editor with layer masks, speed ramps, render cache and proxies, offline auto-cut (silence, scenes, filler words). |
 | **3D previs** | Turn a reference image into a 3D blockout (Hunyuan3D v3, Trellis 2, Rodin 2.5), keyframe camera moves, render them as motion references for video generation. Scene maps flip into 3D with prefab houses, cameras, lights and characters. |
 | **Boards and research** | PureRef/Miro-style infinite moodboard with sticky notes and connectors, a knowledge graph over your research sources, an Apple Photos-style library across projects. |
+| **Agent-driven** | Claude Code, Codex or Claude Desktop control the whole editor over MCP: timeline, cut, effects, colour, photo editor, sound, 3D and export, with screenshots of any page so the agent can check its own work. |
 | **Local and open** | GPL-3.0 core, projects are plain folders, keys stay on your machine. Plugins install straight from GitHub. |
 
 ## Tour
@@ -93,7 +94,62 @@ Read the [First 10 minutes](docs/FIRST_10_MINUTES.md), the
 [UI production workflow guide](docs/ui-production-workflow-guide.md), and the
 [demo project](examples/demo-project/README.md).
 
-## What is new (October 2026)
+## What is new (November – December 2026)
+
+**Photo editor**
+- Generative fill is non-destructive: the result lands on its own layer with an
+  editable layer mask (white reveals, black hides) that you can paint and refine
+  afterwards; the fill also survives a tab switch or remount.
+- Reference images for generative fill, 14 masked inpaint models, and
+  selection tools: SAM 3 click and box selection, polygon lasso, magic wand /
+  colour range, grow, shrink, feather and invert.
+- Shot-Matcher grades the active document like a reference frame (curve, colour
+  balance and saturation as separate adjustment layers).
+- Paint tools: brush, eraser, dodge, burn and a clone stamp that samples all
+  layers (aligned mode); open documents stay open across page switches.
+- Photo Copilot with live, hands-free voice conversation.
+
+**Edit, effects and export**
+- GPU effects engine shared by preview and export: Film Emulation, Optics Lab,
+  AI Photorealizer, Lens Physics, Primary Grade, Deband and an ACES 1.3
+  transform; a native OpenFX host for installed OFX plug-ins.
+- Speed ramps (time remapping) on timeline clips; enable / disable clips with
+  `D` like in Resolve.
+- Render cache, proxy toggle (path-imported ProRes keeps its alpha), playback
+  resolution, a dropped-frame meter, song waveforms, 2.39:1 and `P` for
+  fullscreen.
+- Export keeps overlay alpha and keys its FX bake cache on content.
+
+**Sound**
+- Dialog Pro: a local film dialogue chain with a loudness target in the export.
+- SAM Audio separation by text prompt, Mirelo sound effects generated from video.
+
+**Compositing and 3D**
+- 3D compositing in the Fusion / Nuke / After Effects views (3D text, cards,
+  cameras, a renderer with occlusion) and local depth estimation with Depth
+  Anything V2.
+- 3D previs: storyboard to animated 3D scenes with a camera per shot, animatic,
+  Mixamo retargeting and Trellis props; an agentic 3D builder for Set Design.
+
+**Generation**
+- Images page as a single-screen flow (model → prompt → references → format →
+  create) with style, shot, lighting and camera / lens as mini tiles.
+- Burst Frame in the storyboard (with references and a references-only mode),
+  Gemini review that scores video takes and picks the best one.
+- Character sheets, a creature workshop and acting-driven shot video prompts;
+  local AI search over your own library.
+- New models: Seedream 5.5, GPT Image 2.6, Soul 2, ElevenLabs v4; BytePlus
+  ModelArk as a second host for Seedream and Seedance (needed for 4K Seedance).
+
+**Agents (MCP)**
+- Every page has MCP tools; agents can take screenshots of any page, several
+  pages, single UI elements or regions, and list UI elements.
+- Tool calls and screenshots go to the window that registered the tools, not
+  whichever window is in front.
+- New tool areas include photo selection and paint, playback, 3D compositing
+  and depth, timeline clip listing and selection.
+
+## Earlier (October 2026)
 
 - **Local AI** workspace: run everything on your own computer, free and offline.
   - Local LLMs (Ollama, LM Studio or any OpenAI-compatible server) answer the
@@ -135,13 +191,13 @@ Read the [First 10 minutes](docs/FIRST_10_MINUTES.md), the
 
 | Task | Engines |
 | --- | --- |
-| Images | Seedream 5.0 Pro / 4.5, GPT Image 2 / 1.5, Nano Banana 2, Gemini 3 Pro, Imagen 4, FLUX.3 / FLUX.3 Klein, Krea 3, Krea 2 Large / Turbo, Ideogram 4, Flux 1.1 Pro / 2, FLUX.2 dev, HiDream O1, Qwen Image 2.1 / Max, WAN 2.7, Z-Image, Grok Imagine |
+| Images | Seedream 5.5 / 5.0 Pro / 4.5, GPT Image 2.6 / 2 / 1.5, Soul 2, Nano Banana 2, Gemini 3 Pro, Imagen 4, FLUX.3 / FLUX.3 Klein, Krea 3, Krea 2 Large / Turbo, Ideogram 4, Flux 1.1 Pro / 2, FLUX.2 dev, HiDream O1, Qwen Image 2.1 / Max, WAN 2.7, Z-Image, Grok Imagine |
 | Video | Seedance 2.5 / 2.0 / 1.5, Veo 3.1, Kling v3 Pro / O3 / 2.6, MiniMax H3 / H3 Turbo, FLUX.3 Video, Vidu Q3 Turbo, WAN 2.7 / 2.2, LTX 2.3, PixVerse C1, Happy Horse, Creatify Aurora, Grok Imagine |
 | Local (your GPU) | FLUX.3 Klein, Qwen Image 2.1 / Turbo, Z-Image Turbo, FLUX.2 Klein 4B, Wan 2.2 5B, LTX-2.3, LTX-2.5 via ComfyUI; any model in Draw Things; LLMs via Ollama / LM Studio |
 | 3D | Hunyuan3D v3, Trellis 2, Rodin 2.5 / Gen-2, World Labs Marble worlds |
-| Audio | ElevenLabs, Sonauto, Sonilo, Gemini TTS, local mastering tools |
-| Post | Runway Ruby (SDR→HDR), LTX ACES HDR upscale, colour wheels + LUTs, Auto Cut |
-| Providers | fal.ai, Replicate, Google Gemini, MachGen, xAI, ElevenLabs, Runway, LTX, World Labs, Brave Search, Unsplash, Supabase, Stripe; local: ComfyUI, Draw Things, Ollama, LM Studio |
+| Audio | ElevenLabs (v4), Sonauto, Sonilo, Gemini TTS, SAM Audio separation, Mirelo video-to-SFX, Dialog Pro and local mastering tools |
+| Post | GPU effects (Film Emulation, Optics Lab, AI Photorealizer, ACES 1.3), OpenFX host, Runway Ruby (SDR→HDR), LTX ACES HDR upscale, colour wheels + LUTs, Auto Cut |
+| Providers | fal.ai, Replicate, Google Gemini, BytePlus ModelArk, MachGen, xAI, ElevenLabs, Runway, LTX, World Labs, Brave Search, Unsplash, Supabase, Stripe; local: ComfyUI, Draw Things, Ollama, LM Studio |
 
 Bring your own keys; the app stores them locally. Model APIs move quickly, so
 adapters are maintained integration points rather than permanent contracts.
@@ -210,6 +266,9 @@ Official channel: [youtube.com/@AIVideoProductionEditor](https://www.youtube.com
 | `src/services` | Provider adapters (fal, Replicate, Gemini, Runway, LTX, …), project storage, plugins, task center |
 | `src/utils` | Model auto-selection, prompt guides per model, colour wheels → LUT, offline auto-cut |
 | `src/data` | Production formats, moodboard categories, camera/lens/style presets, asset packs |
+| `src/fx` | GPU effects engine shared by preview and export ([README](src/fx/README.md)) |
+| `src/mcp` | MCP tool modules, one per area ([README](src/mcp/README.md)) |
+| `native/ofx-host` | Native OpenFX host for installed OFX plug-ins ([README](native/ofx-host/README.md)) |
 | `electron` | Desktop shell, preload bridge, local runtime handlers |
 | `api`, `server/byok` | Optional hosted billing, usage and BYOK proxy endpoints |
 | `docs` | Product, build, pricing and launch documentation |

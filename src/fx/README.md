@@ -13,6 +13,22 @@ src/fx/
   dev/fxLab.ts    dev page /fx-lab.html: GPU-vs-CPU parity + preset grid
 ```
 
+## Effects
+
+| Folder | Effect |
+| --- | --- |
+| `filmEmulation` | Film Emulation: negative and print stock look, halation, bloom, grain, gate weave |
+| `opticsLab` | Optics Lab: iris, focus, distortion, chromatic aberration, defocus and bokeh, flares, vignetting |
+| `photorealizer` | AI Photorealizer: reduces the plastic look of AI images (surface and texture, tone, colour) |
+| `lensPhysics` | Lens Physics: lens presets, distortion, aberrations, bloom, vignette, sharpness |
+| `primaryGrade` | Primary grade: primaries, log wheels, qualifier, power window, blur / sharpen |
+| `deband` | Deband: repairs banding in 8-bit and AI gradients, with dither |
+| `acesTransform` | ACES 1.3 transform |
+| `postPluginsCommon` | Shared helpers |
+
+The same engine renders the timeline preview, the Photo editor and the
+export; the export bakes effects once and caches the result by content.
+
 ## Conventions
 
 - Pixel centres on integer coordinates, origin **bottom-left, y up** (OFX).
