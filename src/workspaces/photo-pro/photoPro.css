@@ -181,6 +181,11 @@
 .psx-layer__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psx-layer__name input { width: 100%; }
 .psx-layer__badge { color: var(--psx-dim); display: inline-flex; gap: 3px; align-items: center; }
+.psx-layer__mask { background: #000; margin-left: 3px; cursor: pointer; position: relative; }
+.psx-layer__thumb[data-paint-target="true"] { outline: 2px solid #e8e8e8; outline-offset: 1px; }
+.psx-layer__mask[data-disabled="true"]::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1px), #e03c31 calc(50% - 1px), #e03c31 calc(50% + 1px), transparent calc(50% + 1px)); }
+.psx-sublayer--mask { padding-left: 58px; gap: 4px; }
+.psx-sublayer--mask button:not(.psx-icon-btn) { flex: none; padding: 0 4px; display: inline-flex; align-items: center; }
 .psx-sublayer { display: flex; align-items: center; gap: 6px; height: 22px; padding-left: 32px; border-bottom: 1px solid var(--psx-line); color: var(--psx-dim); }
 .psx-sublayer button:not(.psx-icon-btn) { text-align: left; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psx-sublayer[aria-selected="true"] { background: #3e3e40; }

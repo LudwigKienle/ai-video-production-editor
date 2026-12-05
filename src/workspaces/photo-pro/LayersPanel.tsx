@@ -3,11 +3,13 @@
  * visibility, thumbnails, inline rename, drag reorder and smart-filter rows.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Eye, EyeOff, Layers, Lock, LockOpen, Merge, Plus, SlidersHorizontal, Sparkles, Trash2, Type } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Layers, Lock, LockOpen, Merge, Plus, SlidersHorizontal, Sparkles, SquareDashed, Trash2, Type } from 'lucide-react';
 import { getFxDefinition } from '../../fx/registry';
 import { BLEND_MODES, canMergeDown, layerKindLabel } from './layers.ts';
 import type { BlendMode, Layer, PhotoDoc } from './layers.ts';
 import type { PixelStore } from './pixelStore.ts';
+import { drawMaskThumb } from './layerMask.ts';
+import type { LayerMaskAction } from './layerMask.ts';
 
 export const LayerThumb: React.FC<{ store: PixelStore; pixelKey: string; size?: number }> = ({ store, pixelKey, size = 32 }) => {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -25,6 +27,17 @@ export const LayerThumb: React.FC<{ store: PixelStore; pixelKey: string; size?: 
   return <canvas ref={ref} />;
 };
 
+/** Masken-Miniatur: Schwarz = verborgen, Weiß = sichtbar. */
+export const MaskThumb: React.FC<{ store: PixelStore; pixelKey: string; size?: number }> = ({ store, pixelKey, size = 32 }) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const source = store.get(pixelKey);
+    if (canvas && source) drawMaskThumb(canvas, source, size);
+  }, [store, pixelKey, size]);
+  return <canvas ref={ref} />;
+};
+
 type Props = {
   doc: PhotoDoc;
   store: PixelStore;
@@ -37,9 +50,14 @@ type Props = {
   onMergeDown: () => void;
   onAdjustmentMenu: (anchor: HTMLElement) => void;
   onOpenFx: (layerId: string) => void;
+  /** Ebene, deren Maske gerade Malziel ist (null = Ebenenpixel). */
+  maskEditId?: string | null;
+  /** Klick auf Ebenen- oder Masken-Miniatur: Malziel wählen. */
+  onPaintTarget?: (layerId: string, target: 'layer' | 'mask') => void;
+  onMaskAction?: (action: LayerMaskAction, layerId: string) => void;
 };
 
-const LayersPanel: React.FC<Props> = ({ doc, store, onSelect, onPatch, onReorder, onNewLayer, onDuplicate, onDelete, onMergeDown, onAdjustmentMenu, onOpenFx }) => {
+const LayersPanel: React.FC<Props> = ({ doc, store, onSelect, onPatch, onReorder, onNewLayer, onDuplicate, onDelete, onMergeDown, onAdjustmentMenu, onOpenFx, maskEditId = null, onPaintTarget, onMaskAction }) => {
   const active = doc.layers.find((l) => l.id === doc.activeLayerId) ?? null;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; over: string | null; where: 'above' | 'below' } | null>(null);
@@ -160,11 +178,33 @@ const LayersPanel: React.FC<Props> = ({ doc, store, onSelect, onPatch, onReorder
                 >
                   {layer.visible ? <Eye size={13} /> : <EyeOff size={13} style={{ opacity: 0.35 }} />}
                 </button>
-                <div className={`psx-layer__thumb ${layer.kind !== 'raster' ? 'psx-layer__thumb--icon' : ''}`}>
+                <div
+                  className={`psx-layer__thumb ${layer.kind !== 'raster' ? 'psx-layer__thumb--icon' : ''}`}
+                  data-paint-target={layer.kind === 'raster' && layer.mask && selected && maskEditId !== layer.id ? 'true' : undefined}
+                  title={layer.kind === 'raster' && layer.mask ? 'Ebenenpixel bearbeiten' : undefined}
+                  onClick={layer.kind === 'raster' && layer.mask ? (e) => { e.stopPropagation(); onSelect(layer.id); onPaintTarget?.(layer.id, 'layer'); } : undefined}
+                >
                   {layer.kind === 'raster' && <LayerThumb store={store} pixelKey={layer.pixelKey} />}
                   {layer.kind === 'text' && <Type size={16} />}
                   {layer.kind === 'adjustment' && <SlidersHorizontal size={16} />}
                 </div>
+                {layer.kind === 'raster' && layer.mask && (
+                  <div
+                    className="psx-layer__thumb psx-layer__mask"
+                    data-paint-target={selected && maskEditId === layer.id ? 'true' : undefined}
+                    data-disabled={layer.mask.enabled ? undefined : 'true'}
+                    title={`Ebenenmaske${layer.mask.enabled ? '' : ' (deaktiviert)'} – Klick: Maske bemalen (weiß einblenden, schwarz ausblenden), Umschalt+Klick: ein/aus`}
+                    data-automation-id={`photo.layer.${layer.id}.mask`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (e.shiftKey) { onMaskAction?.('toggle', layer.id); return; }
+                      onSelect(layer.id);
+                      onPaintTarget?.(layer.id, 'mask');
+                    }}
+                  >
+                    <MaskThumb store={store} pixelKey={layer.mask.pixelKey} />
+                  </div>
+                )}
                 <div className="psx-layer__name" onDoubleClick={() => !layer.locked && setRenaming(layer.id)}>
                   {renaming === layer.id ? (
                     <input
@@ -186,6 +226,17 @@ const LayersPanel: React.FC<Props> = ({ doc, store, onSelect, onPatch, onReorder
                   {layer.locked && <Lock size={11} />}
                 </span>
               </div>
+              {selected && layer.kind === 'raster' && layer.mask && (
+                <div className="psx-sublayer psx-sublayer--mask" aria-selected={selected} data-automation-id={`photo.layer.${layer.id}.mask-actions`}>
+                  <span style={{ opacity: 0.7 }}>{maskEditId === layer.id ? 'Maske wird bemalt' : 'Ebenenmaske'}</span>
+                  <button type="button" title="Ebenenmaske aktivieren/deaktivieren (Umschalt+Klick auf die Miniatur)" onClick={() => onMaskAction?.('toggle', layer.id)} data-automation-id={`photo.layer.${layer.id}.mask-toggle`}>
+                    {layer.mask.enabled ? <Eye size={11} /> : <EyeOff size={11} style={{ opacity: 0.4 }} />}
+                  </button>
+                  <button type="button" title="Ebenenmaske umkehren" onClick={() => onMaskAction?.('invert', layer.id)} data-automation-id={`photo.layer.${layer.id}.mask-invert`}>Umkehren</button>
+                  <button type="button" title="Ebenenmaske anwenden (in die Pixel übernehmen)" onClick={() => onMaskAction?.('apply', layer.id)} data-automation-id={`photo.layer.${layer.id}.mask-apply`}><Check size={11} /></button>
+                  <button type="button" title="Ebenenmaske löschen (ganze Ebene wieder sichtbar)" onClick={() => onMaskAction?.('delete', layer.id)} data-automation-id={`photo.layer.${layer.id}.mask-delete`}><Trash2 size={11} /></button>
+                </div>
+              )}
               {fxRows && layer.kind === 'raster' && (
                 <>
                   <div className="psx-sublayer" aria-selected={selected}>
@@ -217,6 +268,16 @@ const LayersPanel: React.FC<Props> = ({ doc, store, onSelect, onPatch, onReorder
       <div className="psx-panel__foot">
         <button type="button" className="psx-icon-btn" title="Smartfilter (Lens & Film FX) hinzufügen" disabled={active?.kind !== 'raster'} onClick={() => active && onOpenFx(active.id)} data-automation-id="photo.layers.fx">
           <Sparkles size={14} />
+        </button>
+        <button
+          type="button"
+          className="psx-icon-btn"
+          title="Ebenenmaske hinzufügen (aus der Auswahl, sonst alles eingeblendet)"
+          disabled={active?.kind !== 'raster' || Boolean(active.kind === 'raster' && active.mask) || active.locked}
+          onClick={() => active && onMaskAction?.('add', active.id)}
+          data-automation-id="photo.layers.mask-add"
+        >
+          <SquareDashed size={14} />
         </button>
         <button type="button" className="psx-icon-btn" title="Neue Füll- oder Einstellungsebene erstellen" disabled={!doc.layers.length} onClick={(e) => onAdjustmentMenu(e.currentTarget)} data-automation-id="photo.layers.adjustment">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden><circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M7 1.5 A5.5 5.5 0 0 1 7 12.5 Z" fill="currentColor" /></svg>

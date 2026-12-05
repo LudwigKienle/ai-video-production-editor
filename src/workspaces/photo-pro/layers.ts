@@ -51,9 +51,23 @@ type LayerBase = {
   blendMode: BlendMode;
 };
 
+/**
+ * Ebenenmaske einer Pixelebene: ein Canvas im pixelStore in Ebenengröße
+ * (ebenenlokal, wandert mit der Ebene), weiß auf transparent wie die Auswahl:
+ * Alpha = Sichtbarkeit (255 zeigt, 0 verbirgt). Nicht destruktiv: die Pixel der
+ * Ebene bleiben vollständig erhalten.
+ */
+export type LayerMask = {
+  pixelKey: string;
+  /** Aus = Maske wird ignoriert (Umschalt+Klick auf die Masken-Miniatur). */
+  enabled: boolean;
+};
+
 export type RasterLayer = LayerBase & {
   kind: 'raster';
   pixelKey: string;
+  /** Optionale Ebenenmaske (siehe LayerMask). */
+  mask?: LayerMask;
   /** Position of the layer canvas in document pixels (Move tool, crop). */
   x: number;
   y: number;
@@ -142,6 +156,10 @@ export const layerIndex = (doc: PhotoDoc, id: string | null | undefined) =>
 export const getLayer = (doc: PhotoDoc, id: string | null | undefined): Layer | null =>
   doc.layers.find((layer) => layer.id === id) ?? null;
 
+/** True when `layer` is a raster layer with a mask that is switched on. */
+export const hasActiveMask = (layer: Layer | null | undefined): layer is RasterLayer & { mask: LayerMask } =>
+  Boolean(layer && layer.kind === 'raster' && layer.mask && layer.mask.enabled);
+
 export const getActiveLayer = (doc: PhotoDoc): Layer | null => getLayer(doc, doc.activeLayerId);
 
 /** "Ebene 1", "Ebene 2", … — the next free number for a base name. */
@@ -167,7 +185,11 @@ export const copyName = (doc: PhotoDoc, name: string) => {
 
 /** Every pixel-store key a document references (used for garbage collection). */
 export const docPixelKeys = (doc: PhotoDoc, into = new Set<string>()) => {
-  for (const layer of doc.layers) if (layer.kind === 'raster') into.add(layer.pixelKey);
+  for (const layer of doc.layers) {
+    if (layer.kind !== 'raster') continue;
+    into.add(layer.pixelKey);
+    if (layer.mask) into.add(layer.mask.pixelKey);
+  }
   if (doc.selection) into.add(doc.selection.pixelKey);
   if (doc.lastSelection) into.add(doc.lastSelection.pixelKey);
   return into;
@@ -317,7 +339,10 @@ export function docReducer(doc: PhotoDoc, action: DocAction): PhotoDoc {
 
 /** Short German label of a layer's kind for the Layers panel / Properties header. */
 export const layerKindLabel = (layer: Layer) => {
-  if (layer.kind === 'raster') return layer.fx.length ? 'Pixelebene mit Smartfiltern' : 'Pixelebene';
+  if (layer.kind === 'raster') {
+    const base = layer.fx.length ? 'Pixelebene mit Smartfiltern' : 'Pixelebene';
+    return layer.mask ? `${base} und Ebenenmaske` : base;
+  }
   if (layer.kind === 'text') return 'Textebene';
   return 'Einstellungsebene';
 };

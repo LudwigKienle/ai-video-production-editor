@@ -70,7 +70,7 @@ const base = createLivePageModule({
   actions: [
     {
       name: 'inpaint',
-      description: `Generative fill of the current selection with an explicit model and resolution (nano-banana-*: 1K|2K|4K, flux-2-pro: match_input_image|0.5-4 MP, the others: automatic; gpt-image-26-flare-fal is the default). heal:true reconstructs the area instead ("Bereich reparieren"). Adds a layer. photo_generative_fill does the same at fixed 2K. referenceImages (e.g. an approved character sheet) make the model reproduce that person or object exactly in the selection; only ${INPAINT_REFERENCE_MODEL_IDS.join(', ')} take them (up to ${MAX_REFERENCES}), other models refuse. They also appear in the page's reference panel; omit referenceImages to use the panel's references, pass [] to clear them.`,
+      description: `Generative fill of the current selection with an explicit model and resolution (nano-banana-*: 1K|2K|4K, flux-2-pro: match_input_image|0.5-4 MP, the others: automatic; gpt-image-26-flare-fal is the default). heal:true reconstructs the area instead ("Bereich reparieren"). Adds a layer that keeps the whole generated image, masked to the selection by an editable layer mask (photo_layer_mask widens or narrows it without a new generation). photo_generative_fill does the same at fixed 2K. referenceImages (e.g. an approved character sheet) make the model reproduce that person or object exactly in the selection; only ${INPAINT_REFERENCE_MODEL_IDS.join(', ')} take them (up to ${MAX_REFERENCES}), other models refuse. They also appear in the page's reference panel; omit referenceImages to use the panel's references, pass [] to clear them.`,
       cost: 'paid',
       parameters: {
         prompt: { type: 'string' },

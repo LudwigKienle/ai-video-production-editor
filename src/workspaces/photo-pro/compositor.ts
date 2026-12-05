@@ -10,11 +10,17 @@
 import { applyAdjustment, isIdentityAdjustment, lookFilter } from './adjustments.ts';
 import { ctx2d, makeCanvas } from './canvasOps.ts';
 import { blendToComposite } from './layers.ts';
+import { drawMasked } from './layerMask.ts';
 import type { Layer, PhotoDoc, RasterLayer, TextLayer } from './layers.ts';
 
 export type CompositeEnv = {
   /** Pixels of a raster layer, after smart filters when they are ready. */
   layerSource: (layer: RasterLayer) => CanvasImageSource | undefined;
+  /**
+   * Pixels of a raster layer's mask (layer size, alpha = visibility). Default:
+   * nothing, i.e. masks are ignored. Used only when the mask is switched on.
+   */
+  maskSource?: (layer: RasterLayer) => CanvasImageSource | undefined;
   /** Changes whenever a smart-filter result arrives (part of the cache signature). */
   fxVersion?: number;
   /** Layers not drawn (e.g. the text layer being edited in place). */
@@ -26,6 +32,8 @@ export type PrefixCache = { sig: string; canvas: HTMLCanvasElement | null };
 export const createPrefixCache = (): PrefixCache => ({ sig: '', canvas: null });
 
 const scratch: { canvas: HTMLCanvasElement | null } = { canvas: null };
+/** Reused canvas for masked layers (one layer at a time is drawn). */
+const maskScratch: { canvas: HTMLCanvasElement | null } = { canvas: null };
 const scratchCanvas = (w: number, h: number) => {
   if (!scratch.canvas) scratch.canvas = makeCanvas(w, h);
   if (scratch.canvas.width !== w) scratch.canvas.width = w;
@@ -70,7 +78,13 @@ function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer, env: CompositeEn
   ctx.globalCompositeOperation = blendToComposite(layer.blendMode);
   if (layer.kind === 'raster') {
     const source = env.layerSource(layer);
-    if (source) {
+    const mask = layer.mask?.enabled ? env.maskSource?.(layer) : undefined;
+    if (source && mask) {
+      // Mask at the drawn size, then place the result like an unmasked layer.
+      maskScratch.canvas ??= makeCanvas(1, 1);
+      const masked = drawMasked(maskScratch.canvas, source, mask, layer.width * scale, layer.height * scale, scale < 1 ? 'medium' : 'high');
+      ctx.drawImage(masked, layer.x * scale, layer.y * scale, layer.width * scale, layer.height * scale);
+    } else if (source) {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = scale < 1 ? 'medium' : 'high';
       ctx.drawImage(source, layer.x * scale, layer.y * scale, layer.width * scale, layer.height * scale);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import './photoTools.ts';
 import { createMcpHarness, createTestContext } from '../mcpHarness.ts';
 import { registerLiveCommands } from '../liveCommands.ts';
-import { PHOTO_LIVE, describeDoc, describeLayer, describeLayers, layerPatchFromArgs, resolveLayer } from '../../workspaces/photo-pro/mcpModel.ts';
+import { PHOTO_LIVE, describeDoc, describeLayer, describeLayers, layerPatchFromArgs, parseLayerMaskArgs, resolveLayer } from '../../workspaces/photo-pro/mcpModel.ts';
 import { createDoc, docReducer, makeAdjustmentLayer, makeRasterLayer, makeTextLayer } from '../../workspaces/photo-pro/layers.ts';
 import type { PhotoDoc } from '../../workspaces/photo-pro/layers.ts';
 import { commit, createHistory, currentState, jumpTo, redo, undo } from '../../workspaces/photo-pro/history.ts';
@@ -15,6 +15,7 @@ const PHOTO_TOOLS = [
   'photo_layer_reorder', 'photo_layer_set', 'photo_adjustment_add', 'photo_smart_filter_add', 'photo_smart_filter_remove',
   'photo_smart_filter_apply', 'photo_selection_set', 'photo_generative_fill', 'photo_crop', 'photo_merge_down',
   'photo_flatten', 'photo_history_undo', 'photo_history_redo', 'photo_history_jump', 'photo_export_to_media',
+  'photo_layer_mask',
 ];
 
 /** Stand-in for the PhotoWorkspace: same reducer/history/mcpModel logic, no canvases. */
@@ -183,4 +184,47 @@ test('photo tools open the PHOTO page when it is not mounted', async () => {
     mcp.dispose();
     page?.dispose();
   }
+});
+
+test('photo_layer_mask: validates the arguments before the page is called', () => {
+  assert.deepEqual(parseLayerMaskArgs({ action: 'add-selection', feather: 2 }), { action: 'add_selection', layerId: null, feather: 2 });
+  assert.deepEqual(parseLayerMaskArgs({ action: 'grow', amount: -12, layerId: 'L2' }), { action: 'grow', layerId: 'L2', amount: -12 });
+  assert.deepEqual(parseLayerMaskArgs({ action: 'Subtract Selection' }).action, 'subtract_selection');
+  assert.throws(() => parseLayerMaskArgs({ action: 'paint' }), /Unknown mask action/);
+  assert.throws(() => parseLayerMaskArgs({ action: 'grow' }), /grow needs amount/);
+  assert.throws(() => parseLayerMaskArgs({ action: 'grow', amount: 500 }), /between/);
+  assert.throws(() => parseLayerMaskArgs({ action: 'feather' }), /feather needs/);
+  assert.throws(() => parseLayerMaskArgs({ action: 'add_selection', feather: -1 }), /feather must be/);
+});
+
+test('photo_layer_mask: passes through to the page and reports the mask in the layer list', async () => {
+  let doc = createDoc('d', 10, 10, [makeRasterLayer('L1', 'Generative Füllung', 'px-1', 10, 10)]);
+  const seen: Array<Record<string, unknown>> = [];
+  const dispose = registerLiveCommands({
+    [PHOTO_LIVE.layerMask]: (args) => {
+      seen.push(args);
+      doc = docReducer(doc, { type: 'update', id: 'L1', patch: { mask: { pixelKey: 'msk-1', enabled: true } } as any });
+      return { action: args.action, coverage: 0.4, layers: describeLayers(doc) };
+    },
+  });
+  const { ctx } = createTestContext();
+  const mcp = await createMcpHarness(ctx);
+  try {
+    const out = await mcp.call('photo_layer_mask', { action: 'add_selection', layerId: 'L1' }) as any;
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].action, 'add_selection');
+    assert.equal(out.coverage, 0.4);
+    assert.deepEqual(out.layers[0].mask, { enabled: true });
+    const bad = await mcp.call('photo_layer_mask', { action: 'nope' }) as any;
+    assert.equal(bad.ok, false);
+    assert.equal(seen.length, 1, 'invalid calls never reach the page');
+  } finally {
+    mcp.dispose();
+    dispose();
+  }
+});
+
+test('describeLayer reports mask: null for raster layers without a mask', () => {
+  const doc = createDoc('d', 4, 4, [makeRasterLayer('L1', 'Hintergrund', 'px-1', 4, 4)]);
+  assert.equal((describeLayers(doc)[0] as any).mask, null);
 });

@@ -113,7 +113,7 @@ export const COPILOT_TOOLS: FunctionDeclaration[] = [
   },
   {
     name: 'generative_fill',
-    description: `Change only the selected area with an image model (result is a new layer clipped to the selection). Pick the model for the job: gpt-image-26-flare-fal for precise realistic changes; gpt-image-26-sunburst-fal for maximum detail; qwen-inpaint-fal or ideogram-v3-fal for text and signs; bria-eraser-fal to remove something (no prompt); flux-pro-fill-fal for seamless texture and backgrounds; nano-banana-2-fal for natural context-aware changes; seedream-v55-fal for anatomy, creatures and materials. Models: ${MODEL_IDS.join(', ')}.`,
+    description: `Change only the selected area with an image model (result is a new layer with the whole generated image and the selection as its layer mask). Pick the model for the job: gpt-image-26-flare-fal for precise realistic changes; gpt-image-26-sunburst-fal for maximum detail; qwen-inpaint-fal or ideogram-v3-fal for text and signs; bria-eraser-fal to remove something (no prompt); flux-pro-fill-fal for seamless texture and backgrounds; nano-banana-2-fal for natural context-aware changes; seedream-v55-fal for anatomy, creatures and materials. Models: ${MODEL_IDS.join(', ')}.`,
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -134,6 +134,19 @@ export const COPILOT_TOOLS: FunctionDeclaration[] = [
     parameters: { type: Type.OBJECT, properties: { padding: { type: Type.NUMBER }, prompt: { type: Type.STRING }, model: { type: Type.STRING, enum: MODEL_IDS } }, required: ['padding'] },
   },
   {
+    name: 'layer_mask',
+    description: 'Adjust the layer mask of the active layer without generating again (fill, heal and expand layers keep the whole generated image). add_selection reveals more of the fill in the current selection, subtract_selection hides it there, grow widens (amount > 0) or narrows (amount < 0) the visible edge in px, invert, reveal_all, hide_all, apply (bake in), delete.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: { type: Type.STRING, enum: ['add_selection', 'subtract_selection', 'intersect_selection', 'from_selection', 'grow', 'feather', 'invert', 'reveal_all', 'hide_all', 'apply', 'delete'] },
+        amount: { type: Type.NUMBER, description: 'grow: px (> 0 widen, < 0 narrow).' },
+        feather: { type: Type.NUMBER, description: 'Soft edge in px.' },
+      },
+      required: ['action'],
+    },
+  },
+  {
     name: 'history',
     description: 'Undo or redo the last step.',
     parameters: { type: Type.OBJECT, properties: { action: { type: Type.STRING, enum: ['undo', 'redo'] } }, required: ['action'] },
@@ -144,7 +157,7 @@ export const COPILOT_SYSTEM = `You are the Photo Copilot inside a Photoshop-like
 You see a preview of the current image. Coordinates are normalized 0..1 on that preview: x to the right, y down.
 Work like a careful retoucher:
 1. Make a selection of exactly the area to change: select_by_description for objects with clear edges (SAM 3, by words or by click points/box when words are ambiguous), select_polygon for hard-edged areas, select_color for evenly coloured areas (sky, wall), paint_selection for loose areas or to add/remove bits, select_shape for simple regions. Combine them and refine with modify_selection (grow a few px before filling).
-2. Then change it with generative_fill using the model that fits the job, or heal_selection to clean up. Write the fill prompt in English, concrete and visual (material, colour, light), matching the photo's light and perspective.
+2. Then change it with generative_fill using the model that fits the job, or heal_selection to clean up. If a fill covers too little or too much, fix its layer mask with layer_mask (select the area, then add_selection / subtract_selection, or grow) instead of generating again. Write the fill prompt in English, concrete and visual (material, colour, light), matching the photo's light and perspective.
 3. Removing something: select it (slightly generously), then generative_fill with bria-eraser-fal or a prompt describing what should be there instead.
 Do one thing at a time and check the new preview after each step. Never invent tool results. If the request is unclear or the image has no document open, say so briefly.
 Talk like a live assistant whose words are read aloud: together with every tool call, write one short sentence in the user's language saying what you are doing now ("Ich markiere den Himmel mit SAM 3."). No lists, no markdown.
@@ -186,6 +199,8 @@ export const runCopilotTool = async (host: CopilotHost, name: string, args: Reco
       return { label: 'Reparieren', result: await host.invoke(PHOTO_LIVE.generativeFill, { heal: true, model: args.model }) };
     case 'expand_canvas':
       return { label: `Erweitern um ${args.padding}px`, result: await host.invoke(PHOTO_LIVE.generativeFill, { expandPadding: Number(args.padding), prompt: args.prompt, model: args.model }) };
+    case 'layer_mask':
+      return { label: `Ebenenmaske: ${args.action}`, result: await host.invoke(PHOTO_LIVE.layerMask, { action: args.action, amount: args.amount, feather: args.feather }) };
     case 'history':
       return { label: args.action === 'redo' ? 'Wiederholen' : 'Rückgängig', result: await host.invoke(args.action === 'redo' ? PHOTO_LIVE.historyRedo : PHOTO_LIVE.historyUndo, {}) };
     default:

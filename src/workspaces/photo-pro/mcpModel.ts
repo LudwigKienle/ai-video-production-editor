@@ -8,6 +8,8 @@ import { ADJUSTMENT_LABELS, defaultAdjustment } from './adjustments.ts';
 import type { Adjustment, AdjustmentType } from './adjustments.ts';
 import { BLEND_MODES } from './layers.ts';
 import type { BlendMode, Layer, PhotoDoc } from './layers.ts';
+import { LAYER_MASK_ACTIONS } from './layerMask.ts';
+import type { LayerMaskAction } from './layerMask.ts';
 
 export const PHOTO_LIVE = {
   state: 'photo.state',
@@ -18,6 +20,7 @@ export const PHOTO_LIVE = {
   layerRemove: 'photo.layer.remove',
   layerReorder: 'photo.layer.reorder',
   layerSet: 'photo.layer.set',
+  layerMask: 'photo.layer.mask',
   adjustmentAdd: 'photo.adjustment.add',
   smartFilterAdd: 'photo.smartFilter.add',
   smartFilterRemove: 'photo.smartFilter.remove',
@@ -62,6 +65,8 @@ export function describeLayer(layer: Layer, index: number) {
       x: layer.x, y: layer.y, width: layer.width, height: layer.height,
       smartFilters: layer.fx.map((fx) => ({ id: fx.id, effectId: fx.effectId, enabled: fx.enabled, mix: fx.mix ?? 1 })),
       smartFiltersEnabled: layer.fxEnabled,
+      /** Ebenenmaske (null = keine); Pixel über photo_layer_mask bearbeiten. */
+      mask: layer.mask ? { enabled: layer.mask.enabled } : null,
     };
   }
   if (layer.kind === 'text') {
@@ -174,4 +179,24 @@ export function resolveLayer(doc: PhotoDoc, layerId: unknown): Layer {
   const layer = doc.layers.find((entry) => entry.id === id);
   if (!layer) throw new Error(id ? `Layer ${id} not found.` : 'No active layer.');
   return layer;
+}
+
+/** Validated arguments of photo_layer_mask (action names are case/dash tolerant). */
+export function parseLayerMaskArgs(args: Record<string, unknown>): { action: LayerMaskAction; layerId: string | null; amount?: number; feather?: number } {
+  const raw = String(args.action ?? '').trim().toLowerCase().replace(/[-\s]/g, '_');
+  const action = LAYER_MASK_ACTIONS.find((a) => a === raw);
+  if (!action) throw new Error(`Unknown mask action "${String(args.action ?? '')}". Use one of: ${LAYER_MASK_ACTIONS.join(', ')}.`);
+  const out: { action: LayerMaskAction; layerId: string | null; amount?: number; feather?: number } = {
+    action,
+    layerId: typeof args.layerId === 'string' && args.layerId ? args.layerId : null,
+  };
+  if (args.amount !== undefined) out.amount = num(args.amount, 'amount');
+  if (args.feather !== undefined) {
+    out.feather = num(args.feather, 'feather');
+    if (out.feather < 0) throw new Error('feather must be ≥ 0.');
+  }
+  if (action === 'grow' && !out.amount) throw new Error('grow needs amount (px; > 0 grows, < 0 shrinks).');
+  if (out.amount !== undefined && Math.abs(out.amount) > 200) throw new Error('amount must be between −200 and 200 px.');
+  if (action === 'feather' && !((out.amount ?? out.feather ?? 0) > 0)) throw new Error('feather needs feather (radius in px, > 0).');
+  return out;
 }
