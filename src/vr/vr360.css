@@ -1,0 +1,10 @@
+.vr360-backdrop { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.72); }
+.vr360-panel { display: flex; flex-direction: column; gap: 8px; width: min(1280px, 92vw); padding: 12px; border-radius: 8px; background: #1b1b1d; color: #e6e6e6; font-size: 12px; }
+.vr360-head, .vr360-foot { display: flex; align-items: center; gap: 12px; }
+.vr360-readout { flex: 1; color: #a8a8a8; font-variant-numeric: tabular-nums; }
+.vr360-hint { flex: 1; color: #8a8a8a; }
+.vr360-canvas { width: 100%; aspect-ratio: 16 / 9; background: #000; cursor: grab; touch-action: none; }
+.vr360-canvas:active { cursor: grabbing; }
+.vr360-close, .vr360-apply { border: 1px solid #444; border-radius: 4px; background: #2a2a2d; color: inherit; padding: 4px 10px; cursor: pointer; }
+.vr360-apply { background: #c2702b; border-color: #c2702b; color: #fff; }
+.vr360-error { color: #ff8a7a; margin: 0; }
