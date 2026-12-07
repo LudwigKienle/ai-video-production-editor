@@ -51,5 +51,10 @@ test('fx bake rejects frames of the wrong size and odd dimensions', async () => 
   const image = await ipc.invoke('fx:bakeImage', { folderPath, name: 'still', bytes: new Uint8Array([137, 80, 78, 71]) });
   assert.equal(image.ok, true);
   assert.ok(fs.existsSync(image.path));
+  assert.ok(image.path.endsWith('.png'));
+  const exr = await ipc.invoke('fx:bakeImage', { folderPath, name: 'plate', ext: 'exr', bytes: new Uint8Array([0x76, 0x2f, 0x31, 0x01]) });
+  assert.ok(exr.ok && exr.path.endsWith('.exr'));
+  const sneaky = await ipc.invoke('fx:bakeImage', { folderPath, name: 'x', ext: 'sh', bytes: new Uint8Array([1]) });
+  assert.ok(sneaky.ok && sneaky.path.endsWith('.png'));
   fs.rmSync(folderPath, { recursive: true, force: true });
 });

@@ -45,10 +45,12 @@ function registerFxBakeIpc(ipcMain, { getFfmpegPath, resolveSourcePath }) {
     return sourcePath ? { ok: true, path: sourcePath } : { ok: false, error: 'Source file is missing or offline.' };
   });
 
-  ipcMain.handle('fx:bakeImage', async (_event, { folderPath, name, bytes }) => {
+  ipcMain.handle('fx:bakeImage', async (_event, { folderPath, name, bytes, ext }) => {
     try {
       const dir = ensureBakeDir(folderPath);
-      const outputPath = path.join(dir, `${safeName(name)}.png`);
+      // Only still formats the app writes itself (PNG previews, OpenEXR renders).
+      const extension = ext === 'exr' ? 'exr' : 'png';
+      const outputPath = path.join(dir, `${safeName(name)}.${extension}`);
       fs.writeFileSync(outputPath, toBuffer(bytes));
       return { ok: true, path: outputPath, url: pathToFileURL(outputPath).href };
     } catch (error) {

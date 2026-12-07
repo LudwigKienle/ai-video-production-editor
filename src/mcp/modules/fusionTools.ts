@@ -51,6 +51,7 @@ export const FUSION_LIVE = {
   storeSet: 'fusion.store.set',
   renderFrame: 'fusion.render.frame',
   renderMedia: 'fusion.render.media',
+  renderExr: 'fusion.render.exr',
   viewerSet: 'fusion.viewer.set',
   nukeViewerSet: 'nuke.viewer.set',
   depthRun: 'fusion.depth.run',
@@ -672,6 +673,27 @@ export const FUSION_TOOL_MODULE: StudioToolModule = {
       parameters: { type: 'object', properties: { compId: { type: 'string' }, time: { type: 'number' }, nodeId: { type: 'string' }, addToTimeline: { type: 'boolean' } } },
       handler: async (args, ctx) => {
         const result = await invokeLiveCommand(FUSION_LIVE.renderFrame, args, { openWorkspace: openFusion(ctx), workspace: 'COMPOSITING', timeoutMs: 8000 });
+        return result as Record<string, unknown>;
+      },
+    },
+    {
+      name: 'fusion_render_exr',
+      description:
+        'Write one frame of a composition (or of one node) as OpenEXR into the media bin: scene-linear, premultiplied RGBA, values above 1 kept. type half (default) or float; compression none, rle, zips, zip (default) or pxr24. Saved next to the project in the desktop app, otherwise as a data URL.',
+      writes: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          compId: { type: 'string' },
+          time: { type: 'number' },
+          nodeId: { type: 'string' },
+          type: { type: 'string', enum: ['half', 'float'] },
+          compression: { type: 'string', enum: ['none', 'rle', 'zips', 'zip', 'pxr24'] },
+          addToTimeline: { type: 'boolean' },
+        },
+      },
+      handler: async (args, ctx) => {
+        const result = await invokeLiveCommand(FUSION_LIVE.renderExr, args, { openWorkspace: openFusion(ctx), workspace: 'COMPOSITING', timeoutMs: 15000 });
         return result as Record<string, unknown>;
       },
     },

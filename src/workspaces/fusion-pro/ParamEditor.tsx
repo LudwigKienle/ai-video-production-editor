@@ -17,6 +17,8 @@ import type { FxInstance, FxParamDef } from '../../fx/types';
 import { blendToNukeOp, nukeOpToBlend, NUKE_OPERATIONS } from '../fusion-nuke/nukeModel';
 import { DepthStatusPanel, Node3dHint } from './Depth3dStatus';
 import NkParams from './NkParams';
+import { exrUrlOf, isExrMedia } from '../../media/exr/exrLoader';
+import { useExr } from '../../media/exr/useExr';
 
 export type ParamEditorProps = {
   comp: Composition;
@@ -232,6 +234,55 @@ const CompSettings: React.FC<{ comp: Composition; onCompChange: ParamEditorProps
   </div>
 );
 
+const CHANNEL_RANK = ['r', 'red', 'g', 'green', 'b', 'blue', 'a', 'alpha'];
+/** "R G B A" (then the rest in file order) instead of the alphabetical EXR order. */
+const channelSuffixes = (channels: string[]) =>
+  channels
+    .map((channel) => channel.slice(channel.lastIndexOf('.') + 1))
+    .map((suffix, index) => ({ suffix, rank: CHANNEL_RANK.includes(suffix.toLowerCase()) ? CHANNEL_RANK.indexOf(suffix.toLowerCase()) : 100 + index }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.suffix)
+    .join(' ');
+
+/** OpenEXR media: file info and the layer (AOV) the node reads. */
+const ExrMediaRows: React.FC<{ node: CompNode; item?: MediaItem; onNodeChange: ParamEditorProps['onNodeChange']; automationId: string }> = ({ node, item, onNodeChange, automationId }) => {
+  const isExr = isExrMedia(item);
+  const { loaded, error } = useExr(isExr && item ? exrUrlOf(item) : null);
+  if (!isExr) return null;
+  if (error) return <p className="pe-hint">EXR: {error}</p>;
+  if (!loaded) return <p className="pe-hint">EXR wird gelesen …</p>;
+  const current = typeof node.params.exrLayer === 'string' && loaded.file.layers.some((layer) => layer.name === node.params.exrLayer) ? (node.params.exrLayer as string) : loaded.defaultLayer;
+  const unavailable = Object.keys(loaded.file.unavailable);
+  return (
+    <>
+      <label className="pe-row" data-automation-id={`${automationId}-exr-layer`}>
+        <span className="pe-key pe-key--off" />
+        <span className="pe-label">Layer</span>
+        <select
+          className="pe-select"
+          value={current}
+          onChange={(event) => {
+            const params = { ...node.params };
+            if (event.target.value === loaded.defaultLayer) delete params.exrLayer;
+            else params.exrLayer = event.target.value;
+            onNodeChange({ ...node, params });
+          }}
+        >
+          {loaded.file.layers.map((layer) => (
+            <option key={layer.name} value={layer.name}>
+              {layer.name} ({channelSuffixes(layer.channels)})
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="pe-hint" data-automation-id={`${automationId}-exr-info`}>
+        OpenEXR · {loaded.description}
+        {unavailable.length > 0 ? ` · nicht lesbar: ${unavailable.slice(0, 4).join(', ')}${unavailable.length > 4 ? ' …' : ''}` : ''}
+      </p>
+    </>
+  );
+};
+
 const ParamEditor: React.FC<ParamEditorProps> = ({ comp, node, time, mediaItems, variant, onNodeChange, onCompChange, onTimeChange, automationId }) => {
   const values = paramsAt(node, time);
   const cls = nodeClassOf(node);
@@ -349,6 +400,7 @@ const ParamEditor: React.FC<ParamEditorProps> = ({ comp, node, time, mediaItems,
               ))}
             </select>
           </label>
+          <ExrMediaRows node={node} item={visualMedia.find((item) => item.id === node.mediaId)} onNodeChange={onNodeChange} automationId={id} />
           <NumberRow label="Startzeit" value={node.inPoint ?? 0} min={0} max={Math.max(1, comp.durationSeconds)} step={1 / comp.fps} unit="s" onChange={(inPoint) => onNodeChange({ ...node, inPoint: inPoint > 0 ? inPoint : undefined }, `${node.id}:in`)} automationId={`${id}-inpoint`} />
         </div>
       )}

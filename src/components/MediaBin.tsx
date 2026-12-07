@@ -2,6 +2,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import { MediaItem, RecentProject, ReferenceItem, ShotPrompt, TimelineClip, TimelineTrack } from '../types';
 import { useLibraryAssets, LibraryAsset, LibraryAssetKind } from '../hooks/useLibraryAssets';
 import { UploadIcon, VideoIcon, ImageIcon, AudioIcon, DownloadIcon, BoxIcon, SearchIcon, FolderIcon } from './icons';
+import { isExrMedia } from '../media/exr/exrLoader';
+import MediaImage from '../media/exr/MediaImage';
 
 interface MediaBinProps {
   mediaItems: MediaItem[];
@@ -132,10 +134,12 @@ const isLikelyImageUrl = (url: string) => {
   return /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(url.split('?')[0]);
 };
 
-const isArchiveMedia = (value: { url?: string | null; name?: string; generatedBy?: string }) =>
-  Boolean(value.url && /\.(zip|exr)(?:$|[?#])/i.test(value.url)) ||
-  Boolean(value.name && /\.zip$/i.test(value.name)) ||
-  /EXR|ACES HDR/i.test(value.generatedBy || '');
+// Single OpenEXR images are regular images (decoded preview); ZIPs (e.g. EXR sequences from the upscaler) stay archives.
+const isArchiveMedia = (value: { url?: string | null; sourceUrl?: string | null; name?: string; type?: string; generatedBy?: string }) =>
+  !isExrMedia(value) &&
+  (Boolean(value.url && /\.(zip|exr)(?:$|[?#])/i.test(value.url)) ||
+    Boolean(value.name && /\.zip$/i.test(value.name)) ||
+    /EXR|ACES HDR/i.test(value.generatedBy || ''));
 
 const MediaBin: React.FC<MediaBinProps> = ({
   mediaItems,
@@ -673,7 +677,7 @@ const MediaBin: React.FC<MediaBinProps> = ({
                     >
                       <span className="media-bin-list__name">
                         <span className="media-bin-list__thumb">
-                          {item.type === 'image' && isLikelyImageUrl(item.url) ? <img src={item.url} alt="" /> :
+                          {item.type === 'image' && (isLikelyImageUrl(item.url) || isExrMedia(item)) ? <MediaImage item={item} alt="" /> :
                            item.type === 'video' && !isArchive ? <VideoIcon className="w-3.5 h-3.5" /> :
                            item.type === 'audio' ? <AudioIcon className="w-3.5 h-3.5" /> : <BoxIcon className="w-3.5 h-3.5" />}
                         </span>
@@ -731,8 +735,8 @@ const MediaBin: React.FC<MediaBinProps> = ({
                         {usageLabel}
                       </div>
                       {item.type === 'image' ? (
-                        isLikelyImageUrl(item.url) ? (
-                          <img src={item.url} alt={item.name} className="w-full h-full object-cover" />
+                        isLikelyImageUrl(item.url) || isExrMedia(item) ? (
+                          <MediaImage item={item} alt={item.name} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full bg-gray-800 flex items-center justify-center">
                             <BoxIcon className="w-12 h-12 text-gray-500" />
@@ -873,8 +877,8 @@ const MediaBin: React.FC<MediaBinProps> = ({
                       className="relative group aspect-square bg-gray-900 rounded-md overflow-hidden border border-gray-700 hover:border-indigo-500 transition-all"
                     >
                       {(asset.kind === 'image' || asset.kind === 'reference') && asset.url ? (
-                        isLikelyImageUrl(asset.url) ? (
-                          <img src={asset.url} alt={asset.name} className="w-full h-full object-cover" />
+                        isLikelyImageUrl(asset.url) || isExrMedia({ url: asset.url, name: asset.name }) ? (
+                          <MediaImage item={{ url: asset.url, name: asset.name }} alt={asset.name} className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full bg-gray-800 flex items-center justify-center">
                             <BoxIcon className="w-12 h-12 text-gray-500" />
@@ -1047,7 +1051,7 @@ const MediaBin: React.FC<MediaBinProps> = ({
         className="hidden"
         onChange={handleFileChange}
         multiple
-        accept="video/*,image/*,audio/*"
+        accept="video/*,image/*,audio/*,.exr"
       />
       <button
         onClick={handleUploadClick}

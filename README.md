@@ -96,6 +96,15 @@ Read the [First 10 minutes](docs/FIRST_10_MINUTES.md), the
 
 ## What is new (November – December 2026)
 
+**OpenEXR**
+- Read EXR plates and render passes everywhere images go (media bin, timeline,
+  viewer, colour page, media page): scanline and tiled, multipart (Blender
+  multilayer), half/float/uint, NONE, RLE, ZIP(S), PIZ, PXR24, DWAA/DWAB.
+- The comp keeps the real float values: pick a layer/AOV per Read node, values
+  above 1 stay intact through the Nuke-view node graph.
+- **Write EXR** (and the MCP tool `fusion_render_exr`) writes a frame as
+  scene-linear half or float EXR.
+
 **Photo editor**
 - Generative fill is non-destructive: the result lands on its own layer with an
   editable layer mask (white reveals, black hides) that you can paint and refine

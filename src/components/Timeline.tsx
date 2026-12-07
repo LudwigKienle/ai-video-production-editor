@@ -26,6 +26,7 @@ import { registerLiveCommands } from '../mcp/liveCommands';
 import { EDIT_LIVE } from '../mcp/modules/timelineTools';
 import { clipSourceShift, clipTimelineSpan, clipTimelineTimeAtLocal, hasSpeedRamp, sampleClipSpeedCurve } from '../playback/speedRamp';
 import './speedRamp.css';
+import MediaImage from '../media/exr/MediaImage';
 
 /** Editing tools of the pro layout's tool strip (see workspaces/edit-pro). */
 export type TimelineTool = 'selection' | 'trackForward' | 'ripple' | 'razor' | 'slip' | 'pen' | 'hand' | 'type';
@@ -1767,7 +1768,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
                         >
                           <div className="tl-clip__media">
                             {media.type === 'image' ? (
-                              <img src={media.url} className="w-full h-full object-cover" draggable={false} alt="" />
+                              <MediaImage item={media} className="w-full h-full object-cover" draggable={false} alt="" />
                             ) : media.type === 'video' ? (
                               <video src={media.url} className="w-full h-full object-cover" muted preload="metadata" />
                             ) : (

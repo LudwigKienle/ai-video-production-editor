@@ -2,7 +2,7 @@ import { MediaItem } from '../types';
 
 const VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'm4v', 'webm', 'avi', 'mkv', 'mxf', 'mts', 'm2ts']);
 const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']);
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'tif', 'tiff']);
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'tif', 'tiff', 'exr']);
 const PROXY_PREFERRED_VIDEO_EXTENSIONS = new Set(['mov', 'mxf', 'mkv', 'avi', 'mts', 'm2ts']);
 const LARGE_VIDEO_PROXY_THRESHOLD_BYTES = 1024 * 1024 * 1024;
 
