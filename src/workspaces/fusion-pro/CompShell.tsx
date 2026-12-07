@@ -20,7 +20,9 @@ import { depthNodeState } from '../fusion-shared/depthNode';
 import type { FusionViewId, FusionViewProps } from '../fusion-shared/viewProps';
 import { registerLiveCommands } from '../../mcp/liveCommands';
 import { useMediaResolver, createExportMedia } from './mediaResolver';
-import { renderCompToMedia } from './renderToMedia';
+import { renderCompFrameToExr, renderCompToMedia } from './renderToMedia';
+import type { ExrWriteCompression, ExrWriteType } from '../../media/exr/exrEncode';
+import { WRITE_COMPRESSIONS } from '../../media/exr/exrEncode';
 import FusionView from './FusionView';
 import NukeView from '../fusion-nuke/NukeView';
 import { isTypingTarget } from './keys';
@@ -278,6 +280,24 @@ const CompShell: React.FC<CompShellProps> = ({ mediaItems, currentProjectPath, o
     [mediaItems, currentProjectPath, onAddGeneratedMedia],
   );
 
+  /** "Write EXR": one scene-linear OpenEXR frame into the media pool. */
+  const renderExr = useCallback(
+    async (target: CompositionExt, t: number, options: { nodeId?: string; type?: ExrWriteType; compression?: ExrWriteCompression } = {}) => {
+      setStatus('Schreibe EXR …');
+      try {
+        const item = await renderCompFrameToExr(target, { mediaItems, projectPath: currentProjectPath, time: t, ...options });
+        const { bytes, width, height, ...media } = item;
+        onAddGeneratedMedia(media);
+        setStatus(`EXR „${item.name}“ (${width}×${height}, ${(bytes / 1024).toFixed(0)} KB) im Medienpool.`);
+        return item;
+      } catch (error) {
+        setStatus(`EXR fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+        throw error;
+      }
+    },
+    [mediaItems, currentProjectPath, onAddGeneratedMedia],
+  );
+
   /** Evaluates one node with all async results settled (depth estimation for MCP). */
   const settleNode = useCallback(
     async (target: CompositionExt, t: number, nodeId: string) => {
@@ -293,8 +313,8 @@ const CompShell: React.FC<CompShellProps> = ({ mediaItems, currentProjectPath, o
   );
 
   // ------------------------------------------------------------ MCP live commands
-  const live = useRef({ renderToMedia, renderFrame, settleNode, onAddToTimeline, time: snappedTime });
-  live.current = { renderToMedia, renderFrame, settleNode, onAddToTimeline, time: snappedTime };
+  const live = useRef({ renderToMedia, renderFrame, renderExr, settleNode, onAddToTimeline, time: snappedTime });
+  live.current = { renderToMedia, renderFrame, renderExr, settleNode, onAddToTimeline, time: snappedTime };
   useEffect(
     () =>
       registerLiveCommands({
@@ -318,6 +338,19 @@ const CompShell: React.FC<CompShellProps> = ({ mediaItems, currentProjectPath, o
           const item = await live.current.renderFrame(target, t, nodeId);
           if (args.addToTimeline) live.current.onAddToTimeline?.(item);
           return { mediaId: item.id, name: item.name, type: item.type, time: t };
+        },
+        'fusion.render.exr': async (args) => {
+          const s = storeRef.current;
+          const target = s.comps.find((entry) => entry.id === (args.compId ?? s.activeId) || entry.name === args.compId);
+          if (!target) throw new Error('Komposition nicht gefunden.');
+          const t = typeof args.time === 'number' && Number.isFinite(args.time) ? clampTime(target, args.time) : live.current.time;
+          const nodeId = typeof args.nodeId === 'string' ? target.nodes.find((node) => node.id === args.nodeId || node.name === args.nodeId)?.id : undefined;
+          if (typeof args.nodeId === 'string' && !nodeId) throw new Error(`Knoten ${args.nodeId} nicht gefunden.`);
+          const type: ExrWriteType = args.type === 'float' ? 'float' : 'half';
+          const compression = (WRITE_COMPRESSIONS as readonly string[]).includes(String(args.compression)) ? (args.compression as ExrWriteCompression) : 'zip';
+          const item = await live.current.renderExr(target, t, { nodeId, type, compression });
+          if (args.addToTimeline) live.current.onAddToTimeline?.(item);
+          return { mediaId: item.id, name: item.name, time: t, width: item.width, height: item.height, bytes: item.bytes, type, compression, saved: !item.url.startsWith('data:') };
         },
         'fusion.depth.run': async (args) => {
           if (args.prepareOnly) return { status: await prepareDepthModel() };
@@ -453,6 +486,9 @@ const CompShell: React.FC<CompShellProps> = ({ mediaItems, currentProjectPath, o
           </button>
           <button type="button" className="fsh-btn fsh-btn--primary" onClick={() => void renderToMedia().catch(() => undefined)} disabled={!comp || Boolean(rendering)} title="Render-Bereich als Video (Desktop) bzw. PNG in den Medienpool" data-automation-id="fusion-render-to-media">
             {rendering ? `Rendere ${rendering.frame}/${rendering.frameCount}` : 'Rendern → Medien'}
+          </button>
+          <button type="button" className="fsh-btn" onClick={() => comp && void renderExr(comp, snappedTime).catch(() => undefined)} disabled={!comp || Boolean(rendering)} title="Aktuellen Frame als OpenEXR (half, ZIP, scene-linear) in den Medienpool schreiben – Werte über 1 bleiben erhalten" data-automation-id="fusion-write-exr">
+            Write EXR
           </button>
           {lastRender && onAddToTimeline && (
             <button type="button" className="fsh-btn" onClick={() => onAddToTimeline(lastRender)} title="Letzten Render an der Abspielposition einfügen" data-automation-id="fusion-add-render-to-timeline">

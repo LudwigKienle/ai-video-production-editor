@@ -10,7 +10,9 @@
 import type { MediaItem } from '../../types';
 import type { Composition } from '../fusion-shared/compModel';
 import { compIsAnimated, frameToTime, timeToFrame, type CompRange } from '../fusion-shared/compModelExt';
-import { renderCompositionSettled } from '../fusion-shared/renderComp';
+import { renderCompositionFloatSettled, renderCompositionSettled } from '../fusion-shared/renderComp';
+import { fimgToExr } from '../../media/exr/exrImage';
+import type { ExrWriteCompression, ExrWriteType } from '../../media/exr/exrEncode';
 import { createExportMedia } from './mediaResolver';
 
 export type RenderProgress = { frame: number; frameCount: number; note: string };
@@ -86,6 +88,54 @@ export async function renderCompToMedia(
     const end = await bridge.bakeVideoEnd({ sessionId });
     if (!end.ok || !end.url) throw new Error(end.error || 'Render fehlgeschlagen');
     return { ...base, id: resultId(comp), type: 'video', url: end.url, duration: frameCount / Math.max(1, comp.fps) };
+  } finally {
+    media.dispose();
+  }
+}
+
+export type ExrRenderOptions = {
+  mediaItems: MediaItem[];
+  projectPath?: string | null;
+  time: number;
+  /** Node to render (default: the comp output). */
+  nodeId?: string;
+  type?: ExrWriteType;
+  compression?: ExrWriteCompression;
+};
+
+type ExrBakeImage = (payload: { folderPath: string; name: string; bytes: Uint8Array; ext?: 'png' | 'exr' }) => Promise<{ ok: boolean; url?: string; error?: string }>;
+
+const bytesToDataUrl = (bytes: Uint8Array, mime: string) => {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${mime};base64,${btoa(binary)}`;
+};
+
+/**
+ * "Write EXR": one frame of the composition as scene-linear OpenEXR (half or
+ * float, premultiplied RGBA, values above 1 kept). Saved next to the project
+ * renders in the desktop app; otherwise kept as a data URL.
+ */
+export async function renderCompFrameToExr(comp: Composition, options: ExrRenderOptions): Promise<MediaItem & { bytes: number; width: number; height: number }> {
+  const media = await createExportMedia(comp, options.mediaItems);
+  try {
+    await media.prepare(options.time);
+    const img = await renderCompositionFloatSettled(comp, options.time, media.resolve, { width: comp.width, height: comp.height, nodeId: options.nodeId });
+    const bytes = fimgToExr(img, {
+      type: options.type ?? 'half',
+      compression: options.compression ?? 'zip',
+      attributes: { software: 'AI Video Production Editor', comments: `${comp.name} @ ${options.time.toFixed(3)}s` },
+    });
+    const id = resultId(comp);
+    const base = { id, name: `${comp.name} ${timeToFrame(comp, options.time)}.exr`, type: 'image' as const, source: 'generated' as const, generatedBy: 'Fusion · OpenEXR' };
+    const bridge = typeof window !== 'undefined' ? (window as unknown as { electron?: { fx?: { bakeImage: ExrBakeImage } } }).electron?.fx : undefined;
+    const folderPath = options.projectPath?.trim() || '';
+    if (bridge && folderPath) {
+      const saved = await bridge.bakeImage({ folderPath, name: id, bytes, ext: 'exr' });
+      if (!saved.ok || !saved.url) throw new Error(saved.error || 'EXR konnte nicht gespeichert werden');
+      return { ...base, url: saved.url, bytes: bytes.length, width: img.w, height: img.h };
+    }
+    return { ...base, url: bytesToDataUrl(bytes, 'image/x-exr'), bytes: bytes.length, width: img.w, height: img.h };
   } finally {
     media.dispose();
   }

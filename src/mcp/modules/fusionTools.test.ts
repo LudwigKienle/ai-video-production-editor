@@ -26,6 +26,7 @@ const TOOLS = [
   'nuke_viewer_set',
   'fusion_render_frame',
   'fusion_render_to_media',
+  'fusion_render_exr',
   'fusion_3d_title',
   'fusion_depth_estimate',
   'fusion_nk_nodes_list',
@@ -129,6 +130,7 @@ test('with the page mounted the live store is used; render and viewer tools call
     [FUSION_LIVE.storeSet]: (args) => { live = args.store; calls.push('set'); return { ok: true }; },
     [FUSION_LIVE.renderFrame]: (args) => { calls.push(`frame:${args.time}`); return { mediaId: 'png1', type: 'image' }; },
     [FUSION_LIVE.renderMedia]: () => { calls.push('media'); return { mediaId: 'mov1', type: 'video' }; },
+    [FUSION_LIVE.renderExr]: (args) => { calls.push(`exr:${args.type}:${args.compression}`); return { mediaId: 'exr1' }; },
     [FUSION_LIVE.viewerSet]: (args) => { calls.push(`viewer:${args.viewer}`); return { ok: true }; },
     [FUSION_LIVE.nukeViewerSet]: (args) => { calls.push(`nuke:${args.channel}`); return { ok: true }; },
   });
@@ -138,9 +140,10 @@ test('with the page mounted the live store is used; render and viewer tools call
     assert.equal((live as CompStore).comps.length, 1);
     assert.equal((await mcp.call('fusion_render_frame', { time: 1 })).mediaId, 'png1');
     assert.equal((await mcp.call('fusion_render_to_media', {})).mediaId, 'mov1');
+    assert.equal((await mcp.call('fusion_render_exr', { type: 'float', compression: 'pxr24' })).mediaId, 'exr1');
     await mcp.call('fusion_viewer_set', { nodeId: 'MediaIn1', viewer: 2 });
     await mcp.call('nuke_viewer_set', { channel: 'a' });
-    assert.deepEqual(calls, ['set', 'frame:1', 'media', 'viewer:2', 'set', 'nuke:a']);
+    assert.deepEqual(calls, ['set', 'frame:1', 'media', 'exr:float:pxr24', 'viewer:2', 'set', 'nuke:a']);
   } finally {
     mcp.dispose();
     dispose();

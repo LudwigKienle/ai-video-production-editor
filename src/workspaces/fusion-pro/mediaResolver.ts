@@ -12,14 +12,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaItem } from '../../types';
 import type { Composition } from '../fusion-shared/compModel';
 import type { MediaResolver } from '../fusion-shared/renderComp';
+import { exrUrlOf, isExrMedia, loadExr } from '../../media/exr/exrLoader';
 
-type Entry = { url: string; el: HTMLImageElement | HTMLVideoElement; kind: 'image' | 'video'; failed?: boolean };
+/** EXR entries hold a preview canvas carrying the float pixels (see media/exr/floatSource). */
+type Entry = { url: string; el: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement; kind: 'image' | 'video' | 'exr'; failed?: boolean; ready?: boolean; loading?: Promise<void> };
 
-const mediaUrl = (item: MediaItem) => item.url || item.sourceUrl || '';
+const mediaUrl = (item: MediaItem) => (isExrMedia(item) ? exrUrlOf(item) : item.url || item.sourceUrl || '');
 
 const createElement = (item: MediaItem, onFrame: () => void, onFail: () => void): Entry | null => {
   const url = mediaUrl(item);
   if (!url || item.type === 'audio') return null;
+  if (isExrMedia(item)) {
+    const entry: Entry = { url, el: document.createElement('canvas'), kind: 'exr' };
+    entry.loading = loadExr(url).then(
+      (loaded) => {
+        entry.el = loaded.canvas();
+        entry.ready = true;
+        onFrame();
+      },
+      (error) => {
+        console.warn('[exr] ' + url, error);
+        entry.failed = true;
+        onFail();
+      },
+    );
+    return entry;
+  }
   if (item.type === 'image') {
     const img = new Image();
     if (/^https?:/i.test(url)) img.crossOrigin = 'anonymous';
@@ -42,7 +60,7 @@ const createElement = (item: MediaItem, onFrame: () => void, onFail: () => void)
 };
 
 const isReady = (entry: Entry) =>
-  !entry.failed && (entry.kind === 'image' ? (entry.el as HTMLImageElement).complete && (entry.el as HTMLImageElement).naturalWidth > 0 : (entry.el as HTMLVideoElement).readyState >= 2);
+  !entry.failed && (entry.kind === 'exr' ? Boolean(entry.ready) : entry.kind === 'image' ? (entry.el as HTMLImageElement).complete && (entry.el as HTMLImageElement).naturalWidth > 0 : (entry.el as HTMLVideoElement).readyState >= 2);
 
 export function useMediaResolver(mediaItems: MediaItem[], fps = 24): { resolveMedia: MediaResolver; version: number } {
   const cache = useRef(new Map<string, Entry>());
@@ -146,7 +164,8 @@ export async function createExportMedia(comp: Composition, mediaItems: MediaItem
     if (!entry) continue;
     entries.set(id, entry);
     try {
-      if (entry.kind === 'image') {
+      if (entry.kind === 'exr') await entry.loading;
+      else if (entry.kind === 'image') {
         if (!(entry.el as HTMLImageElement).complete) await waitFor(entry.el, ['load'], 15000);
       } else if ((entry.el as HTMLVideoElement).readyState < 2) await waitFor(entry.el, ['loadeddata'], 15000);
     } catch {

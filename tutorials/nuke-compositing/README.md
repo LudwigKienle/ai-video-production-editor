@@ -148,6 +148,23 @@ Alle Größen sind in **px bei 1080p** angegeben und skalieren mit der Auflösun
 
 Die Einzel-Nodes (ChromaticAberration, Halation, LensFlare …) sind dieselben Bausteine einzeln, wenn du die Reihenfolge selbst bestimmen willst.
 
+### 3.2 OpenEXR lesen und schreiben
+
+EXR ist das Austauschformat des Compositings: szenenlinear, vormultipliziert, Float, Werte über 1 bleiben erhalten. Genau so rechnet auch die Nuke-Ansicht, deshalb gehen EXR-Pixel ohne Umrechnung hinein und wieder hinaus.
+
+**Lesen:** `.exr` wie jedes Bild in den Medienpool laden (oder auf der Medien-Seite importieren). Im Read-/MediaIn-Knoten zeigt das Panel Auflösung, Pixeltyp, Kompression und die Layer an. Unter **Layer** wählst du den Pass:
+
+- Kanäle ohne Punkt (R, G, B, A, Y) bilden `rgba`, ein einzelnes `Z` wird `depth`.
+- `diffuse.R/G/B` wird zum Layer `diffuse`, Blenders Multilayer-Passes heißen z. B. `ViewLayer.Combined`, `ViewLayer.Depth`.
+- AOV-Layer ohne eigenes Alpha übernehmen das Alpha des Haupt-Layers, einkanalige Layer erscheinen grau.
+
+Unterstützt: Scanline und Tiles, Multipart (Blender „Multi-Layer“), half/float/uint, Kompression NONE, RLE, ZIPS, ZIP, PIZ, PXR24, DWAA, DWAB, Data/Display-Window (Overscan wird beschnitten).
+Nicht unterstützt: B44/B44A, HTJ2K, Deep-EXR, gekachelte PIZ/DWA-Dateien und bei DWA Kanäle außer R/G/B/A/Y. Der Knoten sagt dann, welche Kanäle fehlen.
+
+**Schreiben:** **Write EXR** in der Kopfleiste schreibt den aktuellen Frame als EXR (half, ZIP) in den Medienpool, in der Desktop-App neben die anderen Renders im Projektordner. Per MCP: `fusion_render_exr` mit `type` (`half`/`float`), `compression` (`none`, `rle`, `zips`, `zip`, `pxr24`) und optional `nodeId`, um einen einzelnen Knoten zu schreiben.
+
+**Übung:** Lade einen Blender-Multilayer-EXR, stelle den Read-Knoten auf `ViewLayer.Depth` und hänge ihn an den Depth-Eingang des Lens-Knotens, während ein zweiter Read den Combined-Pass liefert. So bekommst du echten Tiefen-Defocus aus dem Renderer statt einer geschätzten Tiefe.
+
 ---
 
 ## 4. Übungen

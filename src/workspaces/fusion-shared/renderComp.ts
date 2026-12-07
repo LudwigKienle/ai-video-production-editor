@@ -11,9 +11,10 @@ import { hasPendingCompJobs, settleCompJobs } from './compAsync';
 import { depthNodeImage, gradientDepth } from './depthNode';
 import { renderScene3d, type Scene3dObject } from './render3d';
 import { DEFAULT_CAMERA, OBJECT_PORTS, cameraSpecAt, is3dObjectType, objectSpecAt, render3dSettingsAt } from './scene3d';
-import { fromRGBA8, toRGBA8, type FImg } from './nk/image';
+import { blank, fromRGBA8, srgbToLinear, toRGBA8, type FImg } from './nk/image';
 import { runNkOp } from './nk/framework';
 import { getNkOp } from './nk/registry';
+import { fittedFloat, floatSourceOf } from '../../media/exr/floatSource';
 
 export type MediaResolver = (mediaId: string, timeSeconds: number) => CanvasImageSource | null;
 
@@ -141,7 +142,13 @@ export function renderCompositionFloat(comp: Composition, timeSeconds: number, r
     switch (node.type) {
       case 'media': {
         const source = active && node.mediaId ? resolveMedia(node.mediaId, timeSeconds - (node.inPoint ?? 0) + num(p.aeSourceOffset, 0)) : null;
-        if (source) {
+        // EXR media: scene-linear float pixels (chosen layer) go straight into the float pipeline.
+        const exr = source ? floatSourceOf(source) : null;
+        if (exr) {
+          const img = fittedFloat(exr, typeof p.exrLayer === 'string' ? p.exrLayer : undefined, width, height, num(p.opacity, 1));
+          floats.set(id, img);
+          putFloat(ctx, img);
+        } else if (source) {
           const size = sourceSize(source);
           if (size.width && size.height) {
             const fit = Math.min(width / size.width, height / size.height);
@@ -316,6 +323,9 @@ export function renderCompositionFloat(comp: Composition, timeSeconds: number, r
         ctx.fillRect(0, 0, width, height);
         const src = input(node, 'input');
         if (src) ctx.drawImage(src, 0, 0);
+        // Keep float data (EXR plates, nk nodes) through the output: input over the background, in linear light.
+        const upstream = node.inputs.input ? floats.get(node.inputs.input) : undefined;
+        if (upstream) floats.set(id, overBackground(upstream, comp.background));
         break;
       }
     }
@@ -323,6 +333,42 @@ export function renderCompositionFloat(comp: Composition, timeSeconds: number, r
   }
   const root = results.get(rootId) ?? make();
   return { canvas: root, float: () => floatOf(rootId) ?? fromRGBA8(root.getContext('2d')!.getImageData(0, 0, width, height).data, width, height) };
+}
+
+/** CSS hex background (#rgb, #rrggbb, #rrggbbaa) as premultiplied linear RGBA; null when not parseable. */
+function backgroundLinear(css: string): [number, number, number, number] | null {
+  const hex = css.trim().replace(/^#/, '');
+  if (!/^[0-9a-f]+$/i.test(hex) || ![3, 4, 6, 8].includes(hex.length)) return null;
+  const full = hex.length <= 4 ? [...hex].map((c) => c + c).join('') : hex;
+  const v = (i: number) => parseInt(full.slice(i, i + 2), 16) / 255;
+  const a = full.length === 8 ? v(6) : 1;
+  return [srgbToLinear(v(0)) * a, srgbToLinear(v(2)) * a, srgbToLinear(v(4)) * a, a];
+}
+
+function overBackground(img: FImg, css: string): FImg {
+  const bg = backgroundLinear(css);
+  if (!bg || bg[3] === 0) return img;
+  const out = blank(img.w, img.h);
+  const s = img.d;
+  const d = out.d;
+  for (let i = 0; i < s.length; i += 4) {
+    const k = 1 - s[i + 3];
+    d[i] = s[i] + bg[0] * k;
+    d[i + 1] = s[i + 1] + bg[1] * k;
+    d[i + 2] = s[i + 2] + bg[2] * k;
+    d[i + 3] = s[i + 3] + bg[3] * k;
+  }
+  return out;
+}
+
+/** Float render with asynchronous node results settled (EXR export). */
+export async function renderCompositionFloatSettled(comp: Composition, timeSeconds: number, resolveMedia: MediaResolver, options: CompRenderOptions = {}): Promise<FImg> {
+  let result = renderCompositionFloat(comp, timeSeconds, resolveMedia, options);
+  for (let pass = 0; pass < 6 && hasPendingCompJobs(); pass += 1) {
+    await settleCompJobs();
+    result = renderCompositionFloat(comp, timeSeconds, resolveMedia, options);
+  }
+  return result.float();
 }
 
 /**
