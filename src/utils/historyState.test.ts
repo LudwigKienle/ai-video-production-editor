@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  beginHistoryBatch,
   createHistoryState,
+  endHistoryBatch,
+  HISTORY_LIMIT,
   pushHistoryState,
   redoHistoryState,
   resetHistoryState,
@@ -53,4 +56,42 @@ test('reset replaces the present state and clears undo history', () => {
   assert.deepEqual(state.present.map((item) => item.id), ['char-2']);
   assert.equal(state.past.length, 0);
   assert.equal(state.future.length, 0);
+});
+
+test('a gesture batch (dragging a clip) becomes one undo step', () => {
+  let state = createHistoryState({ start: 0 });
+  state = pushHistoryState(state, { start: 1 }); // earlier edit
+  state = beginHistoryBatch(state);
+  for (let x = 2; x <= 40; x += 1) state = pushHistoryState(state, { start: x }); // mousemove steps
+  state = endHistoryBatch(state);
+  assert.equal(state.present.start, 40);
+  assert.equal(state.batch, undefined);
+  state = undoHistoryState(state);
+  assert.equal(state.present.start, 1, 'one undo reverts the whole drag');
+  state = redoHistoryState(state);
+  assert.equal(state.present.start, 40);
+  state = undoHistoryState(undoHistoryState(state));
+  assert.equal(state.present.start, 0);
+});
+
+test('a batch without changes adds no undo step; undo closes an open batch', () => {
+  let state = createHistoryState(1);
+  state = endHistoryBatch(beginHistoryBatch(state));
+  assert.equal(state.past.length, 0);
+  state = pushHistoryState(state, 2);
+  state = beginHistoryBatch(state);
+  state = pushHistoryState(state, 3);
+  state = undoHistoryState(state);
+  assert.equal(state.present, 2);
+  assert.equal(state.batch, undefined);
+  state = pushHistoryState(state, 4);
+  state = pushHistoryState(state, 5);
+  assert.equal(state.past.length, 3, 'after undo, changes are separate steps again');
+});
+
+test('history keeps at most HISTORY_LIMIT undo steps', () => {
+  let state = createHistoryState(0);
+  for (let i = 1; i <= HISTORY_LIMIT + 25; i += 1) state = pushHistoryState(state, i);
+  assert.equal(state.past.length, HISTORY_LIMIT);
+  assert.equal(state.past[0], 25);
 });

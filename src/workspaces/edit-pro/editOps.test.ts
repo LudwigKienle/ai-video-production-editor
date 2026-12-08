@@ -3,10 +3,18 @@ import assert from 'node:assert/strict';
 
 import {
     adjacentEditPoint,
+    canCreateTrackInDirection,
+    clipsFrom,
+    clipsInMarquee,
     editPoints,
     extractRange,
     liftRange,
     linkedPartners,
+    moveClipGroup,
+    placeClipGroup,
+    rippleDeleteClips,
+    neighbourTrackId,
+    newTrackDropDirection,
     rangeEditTracks,
     splitClipAt,
     stepAllTrackHeights,
@@ -113,4 +121,58 @@ test('rippleDeleteClip closes the gap on the same track only', async () => {
     const next = rippleDeleteClip(clips, 'b');
     assert.deepEqual(next.map((c) => [c.id, c.start, c.end]), [['a', 0, 2], ['c', 2, 3], ['d', 5, 6]]);
     assert.equal(rippleDeleteClip(clips, 'zz'), clips);
+});
+
+test('neighbourTrackId: one row up/down within the same track type, skipping locked tracks', () => {
+    // Pro display order: V3, V2, V1, A1, A2
+    const display = [
+        { id: 'v3', type: 'video' as const },
+        { id: 'v2', type: 'video' as const, isLocked: true },
+        { id: 'v1', type: 'video' as const },
+        { id: 'a1', type: 'audio' as const },
+        { id: 'a2', type: 'audio' as const },
+    ];
+    assert.equal(neighbourTrackId(display, 'v1', -1), 'v3'); // V2 locked → V3
+    assert.equal(neighbourTrackId(display, 'v3', -1), null); // top: needs a new track
+    assert.equal(neighbourTrackId(display, 'v1', 1), null); // never into audio
+    assert.equal(neighbourTrackId(display, 'a1', -1), null);
+    assert.equal(neighbourTrackId(display, 'a1', 1), 'a2');
+    assert.equal(neighbourTrackId(display, 'missing', 1), null);
+});
+
+test('new tracks only where appending shows them (pro: above V, below A)', () => {
+    assert.equal(canCreateTrackInDirection(true, 'video', -1), true);
+    assert.equal(canCreateTrackInDirection(true, 'video', 1), false);
+    assert.equal(canCreateTrackInDirection(true, 'audio', 1), true);
+    assert.equal(canCreateTrackInDirection(false, 'video', -1), false);
+    assert.equal(canCreateTrackInDirection(false, 'video', 1), true);
+    const layout = trackRowLayout(['v1', 'a1'], {}, 40, 4);
+    assert.equal(newTrackDropDirection(layout, -10), -1);
+    assert.equal(newTrackDropDirection(layout, 20), 0);
+    assert.equal(newTrackDropDirection(layout, layout.total + 5), 1);
+});
+
+test('multi-select: marquee, select forward, group move, group ripple delete, group paste', () => {
+    const clips = [clip('a', 'v2', 0, 2), clip('b', 'v1', 1, 3), clip('c', 'v1', 4, 6), clip('d', 'a1', 0, 6)];
+    const layout = trackRowLayout(['v2', 'v1', 'a1'], {}, 40, 4); // rows 0–44, 44–88, 88–132
+    assert.deepEqual(clipsInMarquee(clips, ['v2', 'v1', 'a1'], layout, 3.5, 0.5, 10, 60), ['a', 'b']);
+    assert.deepEqual(clipsInMarquee(clips, ['v2', 'v1', 'a1'], layout, 4.5, 5, 50, 100), ['c', 'd']);
+    assert.deepEqual(clipsFrom(clips, 1), ['b', 'c']);
+    assert.deepEqual(clipsFrom(clips, 1, 'v1'), ['b', 'c']);
+    assert.deepEqual(clipsFrom(clips, 0, 'v2'), ['a']);
+
+    const display = [{ id: 'v3', type: 'video' as const }, { id: 'v2', type: 'video' as const }, { id: 'v1', type: 'video' as const }, { id: 'a1', type: 'audio' as const }];
+    const up = moveClipGroup(clips, ['a', 'b'], 1, -1, display);
+    assert.equal(up.rowDelta, -1);
+    assert.deepEqual(up.clips.filter((c) => c.id === 'a' || c.id === 'b').map((c) => [c.trackId, c.start]), [['v3', 1], ['v2', 2]]);
+    const blocked = moveClipGroup(clips, ['b', 'd'], -5, -1, display); // d would leave audio
+    assert.equal(blocked.rowDelta, 0);
+    assert.equal(blocked.deltaTime, 0, 'group never starts before 0');
+
+    const rippled = rippleDeleteClips(clips, ['b', 'a']);
+    assert.deepEqual(rippled.map((c) => [c.id, c.start]), [['c', 2], ['d', 0]]);
+
+    let n = 0;
+    const pasted = placeClipGroup([clips[1], clips[2]], 10, () => `p${(n += 1)}`);
+    assert.deepEqual(pasted.map((c) => [c.id, c.trackId, c.start, c.end]), [['p1', 'v1', 10, 12], ['p2', 'v1', 13, 15]]);
 });

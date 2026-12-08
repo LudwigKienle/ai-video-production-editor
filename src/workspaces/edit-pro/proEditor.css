@@ -544,6 +544,13 @@ body[data-theme] .ppx-root select.edit-select { background: var(--ppx-well, #1b1
 .tl-snapline::before { top: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .tl-snapline::after { bottom: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
+/* ─── Drop onto a new track (clip dragged past the top / bottom row) ─── */
+.tl-newtrack-hint { position: absolute; right: 0; height: 2px; background: rgb(var(--ppx-accent-rgb, 124 140 255)); pointer-events: none; z-index: 41; }
+.tl-newtrack-hint span { position: absolute; left: 8px; top: 4px; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; color: #fff; background: rgb(var(--ppx-accent-rgb, 124 140 255) / 0.9); white-space: nowrap; }
+
+/* ─── Marquee selection ─── */
+.tl-marquee { position: absolute; pointer-events: none; z-index: 42; border: 1px solid rgb(var(--ppx-accent-rgb, 124 140 255) / 0.9); background: rgb(var(--ppx-accent-rgb, 124 140 255) / 0.12); border-radius: 2px; }
+
 /* ─── Markers panel ─── */
 .ppx-markers { display: flex; flex-direction: column; min-height: 100%; }
 .ppx-markers__bar { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--ppx-line); }
