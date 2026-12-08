@@ -460,6 +460,7 @@ const SHORTCUT_SECTIONS: Array<{ title: string; shortcuts: Array<{ keys: string;
         shortcuts: [
             { keys: 'Alt+V', desc: 'Add video track' },
             { keys: 'Alt+A', desc: 'Add audio track' },
+            { keys: 'Alt+↑ / Alt+↓', desc: 'Move clip one track up / down (new track at the top)' },
             { keys: 'Alt+S/M/L', desc: 'Add small/medium/large clip' },
             { keys: 'N', desc: 'Toggle snapping' },
         ],

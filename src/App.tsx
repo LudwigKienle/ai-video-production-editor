@@ -407,6 +407,8 @@ type SmartFillGap = {
 };
 
 const SMART_FILL_MIN_GAP_SECONDS = 0.5;
+/** Suffix that keeps timeline track ids unique within one millisecond. */
+let timelineTrackSeq = 0;
 
 const SMART_FILL_STYLE_OPTIONS: Array<{ value: SmartFillStyle; label: string; guidance: string }> = [
     {
@@ -3970,7 +3972,8 @@ function App() {
             (track) => track.type === type && track.isTargeted && !track.isLocked,
         );
         return {
-            id: `${type}-${Date.now()}`,
+            // Counter suffix: several tracks can be created within one millisecond.
+            id: `${type}-${Date.now()}-${(timelineTrackSeq += 1).toString(36)}`,
             type,
             isLocked: false,
             isMuted: false,
@@ -8735,11 +8738,13 @@ function App() {
             },
             onUpdateChromaKeyConfig: updateChromaKeyConfig,
             apiKeyReady,
-            onAddTrack: (type: 'video' | 'audio') => setTimelineTracks((prev) => {
-                const newTrack = createTimelineTrack(type, prev);
+            onAddTrack: (type: 'video' | 'audio') => {
+                // Created outside the updater so the caller gets the id (e.g. to move a clip onto the new track).
+                const newTrack = createTimelineTrack(type, timelineTracks);
+                setTimelineTracks((prev) => [...prev, { ...createTimelineTrack(type, prev), id: newTrack.id }]);
                 setActiveTrackId(newTrack.id);
-                return [...prev, newTrack];
-            }),
+                return newTrack.id;
+            },
             onRemoveTrack: (trackId: string) => {
                 setTimelineTracks((prev) => {
                     const next = prev.filter((track) => track.id !== trackId);

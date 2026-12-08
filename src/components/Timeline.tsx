@@ -10,9 +10,12 @@ import { Eye, EyeOff, Link2, Link2Off, Bookmark } from 'lucide-react';
 import { markerColorHex, markerLabel, type SequenceMarker } from '../workspaces/edit-pro/markers';
 import {
   adjacentEditPoint,
+  canCreateTrackInDirection,
   clampTrackHeight,
   editPoints as computeEditPoints,
   linkedPartners,
+  neighbourTrackId,
+  newTrackDropDirection,
   stepAllTrackHeights,
   trackHeightOf,
   trackIndexAtY,
@@ -56,7 +59,8 @@ interface TimelineProps {
   onPlayheadUpdate: (newPosition: number) => void;
   onSnappingToggle: () => void;
   onSplitClip: (clipId: string, splitAt: number) => void;
-  onAddTrack: (type: 'video' | 'audio') => void;
+  /** Adds a track; may return the new track's id (used to move a clip onto it). */
+  onAddTrack: (type: 'video' | 'audio') => void | string;
   onUpdateTrack: (trackId: string, updates: Partial<Omit<TimelineTrack, 'id' | 'type'>>) => void;
   onDropMedia?: (mediaId: string, trackId: string, time: number) => void;
   onDropLibraryAsset?: (asset: LibraryAsset, trackId: string, time: number) => void | Promise<void>;
@@ -323,6 +327,32 @@ const Timeline: React.FC<TimelineProps> = (props) => {
       next: index >= 0 && index < trackClips.length - 1 ? trackClips[index + 1] : null,
     };
   };
+
+  /**
+   * Moves a clip one track up (-1) or down (+1) in the displayed order, keeping
+   * its time. Without a free neighbour it creates a new track where appending
+   * shows one (pro: above the top video track / below the last audio track).
+   */
+  const moveClipToNeighbourTrack = (clipId: string, direction: -1 | 1, mode: 'auto' | 'new' = 'auto'): boolean => {
+    const clip = clips.find((entry) => entry.id === clipId);
+    const from = clip ? tracks.find((entry) => entry.id === clip.trackId) : undefined;
+    if (!clip || !from || from.isLocked) return false;
+    let target = mode === 'new' ? null : neighbourTrackId(displayTracks, from.id, direction);
+    if (!target && canCreateTrackInDirection(isPro, from.type, direction)) {
+      const created = onAddTrack(from.type);
+      if (typeof created === 'string') target = created;
+    }
+    if (!target) return false;
+    const moved = clips.map((entry) => (entry.id === clipId ? { ...entry, trackId: target as string } : entry));
+    applyClipSet(resolveTrackCollisions(moved, target));
+    onSetActiveTrack(target);
+    return true;
+  };
+  const moveClipRef = useRef(moveClipToNeighbourTrack);
+  moveClipRef.current = moveClipToNeighbourTrack;
+  /** While dragging a clip past the top/bottom row: the new track the drop creates (-1 above, +1 below). */
+  const [newTrackHint, setNewTrackHint] = useState<-1 | 1 | 0>(0);
+  const newTrackHintRef = useRef<-1 | 1 | 0>(0);
 
   /** Timeline time under a viewport x coordinate. */
   const timeAtClientX = (clientX: number) => {
@@ -873,6 +903,13 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           const trackIndex = trackIndexAtY(rowLayout, yPosInTimeline);
           const targetTrack = displayTracks[trackIndex];
           const media = getMediaForItem(initialClip.mediaId);
+          const sourceType = tracks.find((entry) => entry.id === initialClip.trackId)?.type;
+          const beyond = trackIndex < 0 && yPosInTimeline > -RULER_HEIGHT - 40 ? newTrackDropDirection(rowLayout, yPosInTimeline) : 0;
+          const hint = beyond && sourceType && canCreateTrackInDirection(isPro, sourceType, beyond) ? beyond : 0;
+          if (newTrackHintRef.current !== hint) {
+            newTrackHintRef.current = hint;
+            setNewTrackHint(hint);
+          }
           if (
             targetTrack &&
             !targetTrack.isLocked &&
@@ -916,6 +953,12 @@ const Timeline: React.FC<TimelineProps> = (props) => {
 
     const handleMouseUp = () => {
       document.body.style.cursor = 'default';
+      if (draggingState && newTrackHintRef.current) {
+        // Dropped above the top / below the bottom row: new track for the clip.
+        moveClipRef.current(draggingState.initialClip.id, newTrackHintRef.current, 'new');
+      }
+      newTrackHintRef.current = 0;
+      setNewTrackHint(0);
       setTrimmingState(null);
       setDraggingState(null);
       setIsDraggingPlayhead(false);
@@ -1078,6 +1121,14 @@ const Timeline: React.FC<TimelineProps> = (props) => {
         else if (key === 'x' && selected) { event.preventDefault(); copyClip(selected); onDeleteClip?.(); }
         else if (key === 'v') { event.preventDefault(); pasteClip(); }
         else if (key === 'd' && selected) { event.preventDefault(); duplicateClip(selected); }
+        return;
+      }
+      if (event.altKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        // Alt+↑ / Alt+↓: selected clip one track up / down (as in Premiere).
+        if (selected) {
+          event.preventDefault();
+          moveClipRef.current(selected.id, event.key === 'ArrowUp' ? -1 : 1);
+        }
         return;
       }
       if (event.altKey) return;
@@ -1827,6 +1878,16 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           {snapLinePosition !== null && (
             <div className="tl-snapline" style={{ left: `${snapLinePosition}px` }} />
           )}
+          {newTrackHint !== 0 && draggingState && (
+            <div
+              className="tl-newtrack-hint"
+              style={{ left: `${TRACK_HEADER_WIDTH}px`, top: `${RULER_HEIGHT + (newTrackHint < 0 ? 0 : rowLayout.total) - 1}px` }}
+              data-automation-id="pp.timeline.new-track-hint"
+              aria-hidden
+            >
+              <span>{newTrackHint < 0 ? 'Neue Videospur' : 'Neue Audiospur'}</span>
+            </div>
+          )}
           {tool === 'razor' && razorX !== null && (
             <div className="tl-razorline" style={{ left: `${razorX}px`, top: `${RULER_HEIGHT}px` }} aria-hidden />
           )}
@@ -1868,6 +1929,17 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             }, { icon: <FitViewIcon className="w-3.5 h-3.5" /> })}
             <div className="tl-menu__sep" />
             {item(clip.disabled ? 'Clip aktivieren' : 'Clip deaktivieren', () => toggleClipEnabled(clip.id), { disabled: track(clip)?.isLocked, shortcut: 'D' })}
+            {(() => {
+              const from = track(clip);
+              const can = (direction: -1 | 1) =>
+                Boolean(from && !from.isLocked && (neighbourTrackId(displayTracks, from.id, direction) || canCreateTrackInDirection(isPro, from.type, direction)));
+              return (
+                <>
+                  {item('Eine Spur nach oben', () => moveClipToNeighbourTrack(clip.id, -1), { disabled: !can(-1), shortcut: 'Alt+↑' })}
+                  {item('Eine Spur nach unten', () => moveClipToNeighbourTrack(clip.id, 1), { disabled: !can(1), shortcut: 'Alt+↓' })}
+                </>
+              );
+            })()}
             {item('Duplicate', () => duplicateClip(clip), { disabled: track(clip)?.isLocked, shortcut: 'Ctrl+D' })}
             {item('Copy', () => copyClip(clip), { shortcut: 'Ctrl+C' })}
             {item('Paste at playhead', () => pasteClip(), { disabled: !timelineClipboard, shortcut: 'Ctrl+V' })}

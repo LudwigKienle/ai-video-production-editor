@@ -210,6 +210,47 @@ export function trackIndexAtY(layout: { tops: number[]; rows: number[] }, y: num
     return -1;
 }
 
+/* ─── Move clips between tracks ─── */
+
+type TrackLike = { id: string; type: 'video' | 'audio'; isLocked?: boolean };
+
+/**
+ * Track a clip lands on when it moves one row up (-1) or down (+1) in the
+ * displayed order: the next unlocked track of the same type (locked tracks
+ * are skipped, the video/audio boundary is never crossed); null if none.
+ */
+export function neighbourTrackId(displayTracks: TrackLike[], fromTrackId: string, direction: -1 | 1): string | null {
+    const index = displayTracks.findIndex((track) => track.id === fromTrackId);
+    if (index < 0) return null;
+    const type = displayTracks[index].type;
+    for (let i = index + direction; i >= 0 && i < displayTracks.length; i += direction) {
+        const track = displayTracks[i];
+        if (track.type !== type) return null;
+        if (!track.isLocked) return track.id;
+    }
+    return null;
+}
+
+/**
+ * Whether a missing neighbour can be created: new tracks are appended, which
+ * the pro layout shows above the top video track (V n+1) and below the last
+ * audio track (A n+1). The classic layout lists tracks in array order, so
+ * a new track appears at the bottom.
+ */
+export const canCreateTrackInDirection = (pro: boolean, type: 'video' | 'audio', direction: -1 | 1) =>
+    pro ? (type === 'video' ? direction === -1 : direction === 1) : direction === 1;
+
+/**
+ * Row a clip dragged outside the tracks would create: above the top row
+ * (pro: new video track) or below the last row (pro: new audio track).
+ */
+export function newTrackDropDirection(layout: { tops: number[]; rows: number[]; total: number }, y: number): -1 | 1 | 0 {
+    if (!layout.tops.length) return 0;
+    if (y < layout.tops[0]) return -1;
+    if (y >= layout.total) return 1;
+    return 0;
+}
+
 /** Grows (+1) or shrinks (-1) every listed track by one step. */
 export function stepAllTrackHeights(heights: Record<string, number>, trackIds: string[], fallback: number, direction: -1 | 1): Record<string, number> {
     const next = { ...heights };
