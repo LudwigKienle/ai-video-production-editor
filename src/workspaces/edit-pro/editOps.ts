@@ -286,3 +286,79 @@ export function rippleDeleteClip<T extends EditClip>(clips: T[], clipId: string)
             ? { ...clip, start: Math.max(0, clip.start - length), end: Math.max(0, clip.end - length) }
             : clip));
 }
+
+/* ─── Multi-selection ─── */
+
+/**
+ * Clips touched by a marquee: time range [t0, t1] (s) and the rows the
+ * vertical range [y0, y1] (px from the top of the tracks area) crosses.
+ */
+export function clipsInMarquee<T extends EditClip>(
+    clips: T[],
+    displayTrackIds: string[],
+    layout: { tops: number[]; rows: number[] },
+    t0: number, t1: number, y0: number, y1: number,
+): string[] {
+    const [ta, tb] = t0 <= t1 ? [t0, t1] : [t1, t0];
+    const [ya, yb] = y0 <= y1 ? [y0, y1] : [y1, y0];
+    const rows = new Set(displayTrackIds.filter((_, index) => layout.tops[index] < yb && layout.tops[index] + layout.rows[index] > ya));
+    return clips.filter((clip) => rows.has(clip.trackId) && clip.start < tb && clip.end > ta).map((clip) => clip.id);
+}
+
+/** Every clip starting at/after `fromTime`, on one track or on all tracks (track-select-forward). */
+export function clipsFrom<T extends EditClip>(clips: T[], fromTime: number, trackId?: string): string[] {
+    return clips.filter((clip) => clip.start >= fromTime - EPS && (!trackId || clip.trackId === trackId)).map((clip) => clip.id);
+}
+
+type GroupTrack = { id: string; type: 'video' | 'audio'; isLocked?: boolean };
+
+/**
+ * Moves a group of clips by `deltaTime` and `rowDelta` display rows. The
+ * group keeps its shape: it never starts before 0, and the rows only change
+ * when every clip lands on an unlocked track of its own type (else the group
+ * stays on its tracks). Returns the moved clips and the row shift applied.
+ */
+export function moveClipGroup<T extends EditClip>(clips: T[], groupIds: string[], deltaTime: number, rowDelta: number, displayTracks: GroupTrack[]): { clips: T[]; rowDelta: number; deltaTime: number } {
+    const ids = new Set(groupIds);
+    const group = clips.filter((clip) => ids.has(clip.id));
+    if (!group.length) return { clips, rowDelta: 0, deltaTime: 0 };
+    const minStart = Math.min(...group.map((clip) => clip.start));
+    const dt = Math.max(deltaTime, -minStart) || 0; // no -0
+    const indexOf = new Map(displayTracks.map((track, index) => [track.id, index]));
+    let rows = rowDelta;
+    if (rows) {
+        const fits = group.every((clip) => {
+            const from = indexOf.get(clip.trackId);
+            if (from === undefined) return false;
+            const to = displayTracks[from + rows];
+            return Boolean(to && !to.isLocked && to.type === displayTracks[from].type);
+        });
+        if (!fits) rows = 0;
+    }
+    return {
+        rowDelta: rows,
+        deltaTime: dt,
+        clips: clips.map((clip) => {
+            if (!ids.has(clip.id)) return clip;
+            const trackId = rows ? displayTracks[(indexOf.get(clip.trackId) as number) + rows].id : clip.trackId;
+            return { ...clip, trackId, start: clip.start + dt, end: clip.end + dt };
+        }),
+    };
+}
+
+/** Ripple-deletes several clips: each track closes the gaps of its removed clips. */
+export function rippleDeleteClips<T extends EditClip>(clips: T[], ids: string[]): T[] {
+    const order = clips.filter((clip) => ids.includes(clip.id)).sort((a, b) => b.start - a.start);
+    return order.reduce((acc, clip) => rippleDeleteClip(acc, clip.id), clips);
+}
+
+/**
+ * Places copies of a clip group: `at` = new start of the earliest clip
+ * (relative offsets and tracks kept). `makeId` gives each copy a fresh id.
+ */
+export function placeClipGroup<T extends EditClip>(group: T[], at: number, makeId: (clip: T) => string): T[] {
+    if (!group.length) return [];
+    const minStart = Math.min(...group.map((clip) => clip.start));
+    const shift = Math.max(0, at) - minStart;
+    return group.map((clip) => ({ ...clip, id: makeId(clip), start: clip.start + shift, end: clip.end + shift }));
+}

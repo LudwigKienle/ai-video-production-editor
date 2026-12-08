@@ -12,10 +12,15 @@ import {
   adjacentEditPoint,
   canCreateTrackInDirection,
   clampTrackHeight,
+  clipsFrom,
+  clipsInMarquee,
   editPoints as computeEditPoints,
   linkedPartners,
+  moveClipGroup,
   neighbourTrackId,
   newTrackDropDirection,
+  placeClipGroup,
+  rippleDeleteClips,
   stepAllTrackHeights,
   trackHeightOf,
   trackIndexAtY,
@@ -30,6 +35,7 @@ import { EDIT_LIVE } from '../mcp/modules/timelineTools';
 import { clipSourceShift, clipTimelineSpan, clipTimelineTimeAtLocal, hasSpeedRamp, sampleClipSpeedCurve } from '../playback/speedRamp';
 import './speedRamp.css';
 import MediaImage from '../media/exr/MediaImage';
+import { beginTimelineGesture } from '../hooks/timelineGesture';
 
 /** Editing tools of the pro layout's tool strip (see workspaces/edit-pro). */
 export type TimelineTool = 'selection' | 'trackForward' | 'ripple' | 'razor' | 'slip' | 'pen' | 'hand' | 'type';
@@ -127,6 +133,8 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 
 /** Survives page switches so a clip copied on Edit can be pasted on Trim. */
 let timelineClipboard: TimelineClip | null = null;
+/** Several copied clips (relative times and tracks kept); replaces the single clipboard. */
+let timelineGroupClipboard: TimelineClip[] | null = null;
 
 const Timeline: React.FC<TimelineProps> = (props) => {
   const {
@@ -249,7 +257,12 @@ const Timeline: React.FC<TimelineProps> = (props) => {
     initialY: number;
     initialClip: TimelineClip;
     initialClips: TimelineClip[];
+    /** Multi-selection drag: all these clips move together. */
+    groupIds?: string[];
+    /** Click (no drag) on a clip of the group: select only this clip on release. */
+    collapseTo?: string;
   } | null>(null);
+  const dragMovedRef = useRef(false);
 
   const [isDraggingPlayhead, setIsDraggingPlayhead] = useState(false);
   const [snapLinePosition, setSnapLinePosition] = useState<number | null>(null);
@@ -354,6 +367,131 @@ const Timeline: React.FC<TimelineProps> = (props) => {
   const [newTrackHint, setNewTrackHint] = useState<-1 | 1 | 0>(0);
   const newTrackHintRef = useRef<-1 | 1 | 0>(0);
 
+  /* ─── Multi-selection: Shift/⌘-click, marquee, ⌘A; the app keeps the primary clip ─── */
+  const [multiIds, setMultiIds] = useState<string[]>([]);
+  /** Selected clips: the multi-selection while it contains the app's selected clip, else just that clip. */
+  const selectedIds = useMemo(() => {
+    const present = new Set(clips.map((clip) => clip.id));
+    const ids = new Set(selectedClipId && multiIds.includes(selectedClipId) ? multiIds.filter((id) => present.has(id)) : []);
+    if (selectedClipId && present.has(selectedClipId)) ids.add(selectedClipId);
+    return ids;
+  }, [multiIds, selectedClipId, clips]);
+  const lockedTrackIds = useMemo(() => new Set(tracks.filter((track) => track.isLocked).map((track) => track.id)), [tracks]);
+  /** Selected clips that may be edited (not on locked tracks). */
+  const editableSelection = () => clips.filter((clip) => selectedIds.has(clip.id) && !lockedTrackIds.has(clip.trackId));
+  const selectClips = (ids: string[], primary?: string | null) => {
+    const unique = [...new Set(ids)];
+    const main = primary && unique.includes(primary) ? primary : unique[unique.length - 1] ?? null;
+    setMultiIds(unique);
+    onSelectClip(main);
+    const owner = main ? clips.find((clip) => clip.id === main)?.trackId : undefined;
+    if (owner) onSetActiveTrack(owner);
+  };
+  const [marquee, setMarquee] = useState<{ t0: number; t1: number; y0: number; y1: number } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  /** Moves the selection one track up/down (a group keeps its shape; one track creates a new one at the edge). */
+  const moveSelectionToNeighbourTrack = (direction: -1 | 1): boolean => {
+    const group = editableSelection();
+    if (group.length <= 1) return group[0] ? moveClipToNeighbourTrack(group[0].id, direction) : false;
+    const ids = group.map((clip) => clip.id);
+    let moved = moveClipGroup(clips, ids, 0, direction, displayTracks);
+    let targets = new Set(moved.clips.filter((clip) => ids.includes(clip.id)).map((clip) => clip.trackId));
+    if (!moved.rowDelta) {
+      // All on one track at the edge: put them on a new track.
+      const sameTrack = new Set(group.map((clip) => clip.trackId));
+      const from = tracks.find((track) => track.id === group[0].trackId);
+      if (sameTrack.size !== 1 || !from || !canCreateTrackInDirection(isPro, from.type, direction) || neighbourTrackId(displayTracks, from.id, direction)) return false;
+      const created = onAddTrack(from.type);
+      if (typeof created !== 'string') return false;
+      moved = { ...moved, clips: clips.map((clip) => (ids.includes(clip.id) ? { ...clip, trackId: created } : clip)) };
+      targets = new Set([created]);
+    }
+    let resolved = moved.clips;
+    targets.forEach((trackId) => { resolved = resolveTrackCollisions(resolved, trackId); });
+    applyClipSet(resolved);
+    return true;
+  };
+
+  const deleteSelection = (ripple: boolean) => {
+    const ids = editableSelection().map((clip) => clip.id);
+    if (!ids.length) return;
+    applyClipSet(ripple ? rippleDeleteClips(clips, ids) : clips.filter((clip) => !ids.includes(clip.id)));
+    selectClips([], null);
+  };
+
+  const copySelection = () => {
+    const group = clips.filter((clip) => selectedIds.has(clip.id)).map((clip) => ({ ...clip }));
+    if (group.length > 1) { timelineGroupClipboard = group; timelineClipboard = null; }
+    else if (group[0]) { timelineClipboard = group[0]; timelineGroupClipboard = null; }
+  };
+
+  /** Copies of a clip group on their own tracks, the earliest starting at `at`. */
+  const placeGroupCopies = (group: TimelineClip[], at: number) => {
+    const usable = group.filter((clip) => {
+      const owner = tracks.find((track) => track.id === clip.trackId);
+      return owner && !owner.isLocked;
+    });
+    if (!usable.length) return;
+    const copies = placeClipGroup(usable.map(cloneClip), at, (clip) => clip.id);
+    let next = [...clips, ...copies];
+    new Set(copies.map((clip) => clip.trackId)).forEach((trackId) => { next = resolveTrackCollisions(next, trackId); });
+    applyClipSet(next);
+    selectClips(copies.map((clip) => clip.id), copies[0].id);
+  };
+
+  const duplicateSelection = () => {
+    const group = editableSelection();
+    if (group.length <= 1) { if (group[0]) duplicateClip(group[0]); return; }
+    placeGroupCopies(group, Math.max(...group.map((clip) => clip.end)));
+  };
+
+  const toggleSelectionEnabled = () => {
+    const ids = editableSelection().map((clip) => clip.id);
+    if (!ids.length) return;
+    const { clips: next } = toggleClipsEnabled(clips, ids);
+    if (next !== clips) applyClipSet(next);
+  };
+
+  /** Marquee on empty lane space (selection tool); Shift/⌘ adds to the selection. */
+  const startMarquee = (e: React.MouseEvent) => {
+    const area = tracksAreaRef.current;
+    if (!area) return;
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    const base = additive ? [...selectedIds] : [];
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startTime = timeAtClientX(startX);
+    const rowIds = displayTracks.map((track) => track.id);
+    let moved = false;
+    let lastKey = '';
+    const move = (ev: MouseEvent) => {
+      if (!moved && Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 5) return;
+      moved = true;
+      const rect = area.getBoundingClientRect();
+      const t1 = timeAtClientX(ev.clientX);
+      const y0 = startY - rect.top;
+      const y1 = ev.clientY - rect.top;
+      setMarquee({ t0: startTime, t1, y0, y1 });
+      const hit = clipsInMarquee(clips, rowIds, rowLayout, startTime, t1, y0, y1);
+      const merged = [...new Set([...base, ...hit])];
+      const key = merged.join('|');
+      if (key !== lastKey) {
+        lastKey = key;
+        setMultiIds(merged);
+        onSelectClip(merged.length ? (selectedClipId && merged.includes(selectedClipId) ? selectedClipId : merged[merged.length - 1]) : null);
+      }
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      setMarquee(null);
+      if (moved) suppressClickRef.current = true;
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
   /** Timeline time under a viewport x coordinate. */
   const timeAtClientX = (clientX: number) => {
     const container = timelineContainerRef.current;
@@ -418,7 +556,9 @@ const Timeline: React.FC<TimelineProps> = (props) => {
     if (tool === 'trackForward') {
       e.stopPropagation();
       startGroupDrag(e, track.id, timeAtClientX(e.clientX));
+      return;
     }
+    if (tool === 'selection' && !(e.target as HTMLElement).closest('.clip-item')) startMarquee(e);
   };
 
   const handleScrollMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -494,9 +634,12 @@ const Timeline: React.FC<TimelineProps> = (props) => {
   useEffect(() => { if (tool !== 'razor') setRazorX(null); }, [tool]);
 
   const handleTimelineClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) { suppressClickRef.current = false; return; }
     if (tool === 'hand') return;
     const target = e.target as HTMLElement;
     if (target.closest('.clip-item') || target.closest('.track-header')) return;
+    // Click on empty lane space (not the ruler) clears the selection, as in other NLEs.
+    if (target.closest('.tl-track__lane') && !e.shiftKey && !e.metaKey && !e.ctrlKey && selectedIds.size) selectClips([], null);
     if (!timelineContainerRef.current) return;
     const rect = timelineContainerRef.current.getBoundingClientRect();
     const scrollLeft = timelineContainerRef.current.scrollLeft;
@@ -541,15 +684,30 @@ const Timeline: React.FC<TimelineProps> = (props) => {
       return;
     }
     e.stopPropagation();
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      // Shift/⌘-click: add the clip to / remove it from the selection.
+      if (selectedIds.has(clip.id)) {
+        const rest = [...selectedIds].filter((id) => id !== clip.id);
+        selectClips(rest, selectedClipId === clip.id ? rest[rest.length - 1] : selectedClipId);
+      } else {
+        selectClips([...selectedIds, clip.id], clip.id);
+      }
+      return;
+    }
+    const inGroup = selectedIds.has(clip.id) && selectedIds.size > 1;
+    if (!inGroup) setMultiIds([clip.id]);
     onSelectClip(clip.id);
     onSetActiveTrack(clip.trackId);
     document.body.style.cursor = 'grabbing';
+    dragMovedRef.current = false;
     setDraggingState({
       clipId: clip.id,
       initialX: e.clientX,
       initialY: e.clientY,
       initialClip: { ...clip },
       initialClips: clips.map((entry) => ({ ...entry })),
+      groupIds: inGroup ? [...selectedIds].filter((id) => !lockedTrackIds.has(clips.find((entry) => entry.id === id)?.trackId ?? '')) : undefined,
+      collapseTo: inGroup ? clip.id : undefined,
     });
   };
 
@@ -858,7 +1016,9 @@ const Timeline: React.FC<TimelineProps> = (props) => {
       }
 
       if (draggingState) {
-        const { initialClip, initialX, initialY, initialClips } = draggingState;
+        const { initialClip, initialX, initialY, initialClips, groupIds } = draggingState;
+        if (Math.abs(e.clientX - initialX) + Math.abs(e.clientY - initialY) > 3) dragMovedRef.current = true;
+        if (!dragMovedRef.current) return;
         const deltaX = e.clientX - initialX;
         let deltaTime = deltaX / pxPerSec;
 
@@ -870,7 +1030,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           const clipDuration = initialClip.end - initialClip.start;
           const snapPoints = [0, playheadPosition, ...extraSnapPoints()];
           initialClips.forEach((clip) => {
-            if (clip.id !== initialClip.id) {
+            if (clip.id !== initialClip.id && !groupIds?.includes(clip.id)) {
               snapPoints.push(clip.start, clip.end);
             }
           });
@@ -905,7 +1065,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           const media = getMediaForItem(initialClip.mediaId);
           const sourceType = tracks.find((entry) => entry.id === initialClip.trackId)?.type;
           const beyond = trackIndex < 0 && yPosInTimeline > -RULER_HEIGHT - 40 ? newTrackDropDirection(rowLayout, yPosInTimeline) : 0;
-          const hint = beyond && sourceType && canCreateTrackInDirection(isPro, sourceType, beyond) ? beyond : 0;
+          const hint = !groupIds && beyond && sourceType && canCreateTrackInDirection(isPro, sourceType, beyond) ? beyond : 0;
           if (newTrackHintRef.current !== hint) {
             newTrackHintRef.current = hint;
             setNewTrackHint(hint);
@@ -917,6 +1077,20 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           ) {
             newTrackId = targetTrack.id;
           }
+        }
+
+        if (groupIds && groupIds.length > 1) {
+          // Multi-selection: the whole group moves (time and rows) and keeps its shape.
+          const fromIndex = displayTracks.findIndex((track) => track.id === initialClip.trackId);
+          const toIndex = displayTracks.findIndex((track) => track.id === newTrackId);
+          const moved = moveClipGroup(initialClips, groupIds, newStart - initialClip.start, fromIndex >= 0 && toIndex >= 0 ? toIndex - fromIndex : 0, displayTracks);
+          let resolved = moved.clips.map((clip) => (groupIds.includes(clip.id) ? normalizeClip(clip) : clip));
+          const touched = new Set<string>();
+          initialClips.forEach((clip) => { if (groupIds.includes(clip.id)) touched.add(clip.trackId); });
+          resolved.forEach((clip) => { if (groupIds.includes(clip.id)) touched.add(clip.trackId); });
+          touched.forEach((trackId) => { resolved = resolveTrackCollisions(resolved, trackId); });
+          applyClipSet(resolved);
+          return;
         }
 
         const working = initialClips.map((clip) => ({ ...clip }));
@@ -953,6 +1127,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
 
     const handleMouseUp = () => {
       document.body.style.cursor = 'default';
+      if (draggingState?.collapseTo && !dragMovedRef.current) setMultiIds([draggingState.collapseTo]);
       if (draggingState && newTrackHintRef.current) {
         // Dropped above the top / below the bottom row: new track for the clip.
         moveClipRef.current(draggingState.initialClip.id, newTrackHintRef.current, 'new');
@@ -1076,7 +1251,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
     onSelectClip(copy.id);
   }, [clips, onSelectClip, applyClipSet]);
 
-  const copyClip = useCallback((clip: TimelineClip) => { timelineClipboard = { ...clip }; }, []);
+  const copyClip = useCallback((clip: TimelineClip) => { timelineClipboard = { ...clip }; timelineGroupClipboard = null; }, []);
 
   const pasteClip = useCallback(() => {
     if (!timelineClipboard) return;
@@ -1123,14 +1298,6 @@ const Timeline: React.FC<TimelineProps> = (props) => {
         else if (key === 'd' && selected) { event.preventDefault(); duplicateClip(selected); }
         return;
       }
-      if (event.altKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-        // Alt+↑ / Alt+↓: selected clip one track up / down (as in Premiere).
-        if (selected) {
-          event.preventDefault();
-          moveClipRef.current(selected.id, event.key === 'ArrowUp' ? -1 : 1);
-        }
-        return;
-      }
       if (event.altKey) return;
       if (!event.shiftKey && event.key.toLowerCase() === 'd') {
         if (selected) { event.preventDefault(); toggleClipEnabled(selected.id); }
@@ -1153,6 +1320,58 @@ const Timeline: React.FC<TimelineProps> = (props) => {
     return () => window.removeEventListener('keydown', handler);
   }, [clips, tracks, trackHeight, selectedClipId, copyClip, pasteClip, duplicateClip, goToEditPoint, onDeleteClip, toggleClipEnabled]);
 
+  /**
+   * Selection keys (capture phase, so they win over page/app shortcuts):
+   * Alt+↑/↓ move the selection one track, ⌘A / ⌘⇧A select all / none; with
+   * several clips selected also Delete (⇧/⌥ = ripple), D, ⌘C/⌘X/⌘D, and ⌘V
+   * for a copied group.
+   */
+  const selectionKeyRef = useRef<(event: KeyboardEvent) => boolean>(() => false);
+  selectionKeyRef.current = (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    if (event.altKey && !event.shiftKey && !mod && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      if (!selectedIds.size) return false; // Alt+↑/↓ without a clip: the app switches the active track
+      moveSelectionToNeighbourTrack(event.key === 'ArrowUp' ? -1 : 1);
+      return true;
+    }
+    if (mod && !event.altKey && key === 'a') {
+      if (event.shiftKey) selectClips([], null);
+      else selectClips(clips.filter((clip) => !lockedTrackIds.has(clip.trackId)).map((clip) => clip.id), selectedClipId);
+      return true;
+    }
+    if (mod && !event.altKey && !event.shiftKey && key === 'v' && timelineGroupClipboard?.length) {
+      placeGroupCopies(timelineGroupClipboard, playheadPosition);
+      return true;
+    }
+    if (selectedIds.size < 2) return false;
+    if (!mod && (event.key === 'Delete' || event.key === 'Backspace')) {
+      deleteSelection(event.shiftKey || event.altKey);
+      return true;
+    }
+    if (!mod && !event.altKey && !event.shiftKey && key === 'd') { toggleSelectionEnabled(); return true; }
+    if (mod && !event.altKey && !event.shiftKey) {
+      if (key === 'c') { copySelection(); return true; }
+      if (key === 'x') { copySelection(); deleteSelection(false); return true; }
+      if (key === 'd') { duplicateSelection(); return true; }
+    }
+    return false;
+  };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (event.repeat && event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      if (selectionKeyRef.current(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, []);
+
   useEffect(() => {
     if (!clipMenu) return;
     const close = () => setClipMenu(null);
@@ -1173,6 +1392,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
   const openClipMenu = (event: React.MouseEvent, clip: TimelineClip) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!selectedIds.has(clip.id)) setMultiIds([clip.id]);
     if (clip.id !== selectedClipId) onSelectClip(clip.id);
     onSetActiveTrack(clip.trackId);
     setClipMenu({ x: event.clientX, y: event.clientY, clipId: clip.id });
@@ -1379,7 +1599,11 @@ const Timeline: React.FC<TimelineProps> = (props) => {
   const trimToolActive = tool === 'selection' || tool === 'ripple' || tool === 'slip' || tool === 'pen' || tool === 'type';
 
   return (
-    <div className={`tl-root select-none tl-root--${variant} tl-root--tool-${tool}`} data-automation-id="pp.timeline">
+    <div
+      className={`tl-root select-none tl-root--${variant} tl-root--tool-${tool}`}
+      data-automation-id="pp.timeline"
+      onMouseDownCapture={(event) => { if (event.button === 0) beginTimelineGesture(); }}
+    >
       {/* Header: trim modes · timecode · tools */}
       <div className="tl-header">
         {isPro && (
@@ -1524,7 +1748,9 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           {/* Ruler row */}
           <div className="tl-ruler-row" style={{ height: `${RULER_HEIGHT}px` }}>
             <div className="tl-corner" style={{ width: `${TRACK_HEADER_WIDTH}px` }}>
-              <span className="tl-corner__label">{tracks.length} track{tracks.length === 1 ? '' : 's'}</span>
+              <span className="tl-corner__label" data-automation-id="pp.timeline.selection-count">
+                {selectedIds.size > 1 ? `${selectedIds.size} Clips ausgewählt` : `${tracks.length} track${tracks.length === 1 ? '' : 's'}`}
+              </span>
             </div>
             <div className="tl-ruler" style={{ left: `${TRACK_HEADER_WIDTH}px` }} onMouseDown={handleRulerMouseDown}>
               {rulerTicks.map((tick) => (
@@ -1741,7 +1967,7 @@ const Timeline: React.FC<TimelineProps> = (props) => {
                     {trackClips.map((clip) => {
                       const media = getMediaForItem(clip.mediaId);
                       if (!media) return null;
-                      const isSelected = clip.id === selectedClipId;
+                      const isSelected = selectedIds.has(clip.id);
                       const isHovered = hoveredClipId === clip.id;
                       const clipWidth = Math.max(4, (clip.end - clip.start) * pxPerSec);
                       const effectCount = getClipEffectLayers(clip).length;
@@ -1878,10 +2104,23 @@ const Timeline: React.FC<TimelineProps> = (props) => {
           {snapLinePosition !== null && (
             <div className="tl-snapline" style={{ left: `${snapLinePosition}px` }} />
           )}
+          {marquee && (
+            <div
+              className="tl-marquee"
+              style={{
+                left: `${TRACK_HEADER_WIDTH + Math.min(marquee.t0, marquee.t1) * pxPerSec}px`,
+                width: `${Math.abs(marquee.t1 - marquee.t0) * pxPerSec}px`,
+                top: `${(tracksAreaRef.current?.offsetTop ?? RULER_HEIGHT) + Math.min(marquee.y0, marquee.y1)}px`,
+                height: `${Math.abs(marquee.y1 - marquee.y0)}px`,
+              }}
+              data-automation-id="pp.timeline.marquee"
+              aria-hidden
+            />
+          )}
           {newTrackHint !== 0 && draggingState && (
             <div
               className="tl-newtrack-hint"
-              style={{ left: `${TRACK_HEADER_WIDTH}px`, top: `${RULER_HEIGHT + (newTrackHint < 0 ? 0 : rowLayout.total) - 1}px` }}
+              style={{ left: `${TRACK_HEADER_WIDTH}px`, top: `${(tracksAreaRef.current?.offsetTop ?? RULER_HEIGHT) + (newTrackHint < 0 ? 0 : rowLayout.total) - 1}px` }}
               data-automation-id="pp.timeline.new-track-hint"
               aria-hidden
             >
@@ -1914,6 +2153,26 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             {options?.shortcut && <kbd className="edit-seg__key">{options.shortcut}</kbd>}
           </button>
         );
+        if (selectedIds.size > 1 && selectedIds.has(clip.id)) {
+          const editable = editableSelection();
+          const anyEnabled = editable.some((entry) => !entry.disabled);
+          return (
+            <div className="tl-menu" style={{ left, top }} onMouseDown={(event) => event.stopPropagation()} role="menu" data-automation-id="pp.timeline.group-menu">
+              <div className="tl-menu__title">{selectedIds.size} Clips ausgewählt</div>
+              {item('Eine Spur nach oben', () => moveSelectionToNeighbourTrack(-1), { disabled: !editable.length, shortcut: 'Alt+↑' })}
+              {item('Eine Spur nach unten', () => moveSelectionToNeighbourTrack(1), { disabled: !editable.length, shortcut: 'Alt+↓' })}
+              <div className="tl-menu__sep" />
+              {item(anyEnabled ? 'Clips deaktivieren' : 'Clips aktivieren', () => toggleSelectionEnabled(), { disabled: !editable.length, shortcut: 'D' })}
+              {item('Duplizieren', () => duplicateSelection(), { disabled: !editable.length, shortcut: 'Ctrl+D' })}
+              {item('Kopieren', () => copySelection(), { shortcut: 'Ctrl+C' })}
+              {item('Ausschneiden', () => { copySelection(); deleteSelection(false); }, { disabled: !editable.length, shortcut: 'Ctrl+X' })}
+              {item('Auswahl aufheben', () => selectClips([], null), { shortcut: 'Ctrl+Shift+A' })}
+              <div className="tl-menu__sep" />
+              {item('Löschen', () => deleteSelection(false), { danger: true, disabled: !editable.length, icon: <TrashIcon className="w-3.5 h-3.5" />, shortcut: 'Del' })}
+              {item('Ripple-Löschen', () => deleteSelection(true), { danger: true, disabled: !editable.length, shortcut: 'Shift+Del' })}
+            </div>
+          );
+        }
         return (
           <div className="tl-menu" style={{ left, top }} onMouseDown={(event) => event.stopPropagation()} role="menu">
             <div className="tl-menu__title">{clip.textConfig?.content || media?.name || 'Clip'}</div>
@@ -1942,7 +2201,12 @@ const Timeline: React.FC<TimelineProps> = (props) => {
             })()}
             {item('Duplicate', () => duplicateClip(clip), { disabled: track(clip)?.isLocked, shortcut: 'Ctrl+D' })}
             {item('Copy', () => copyClip(clip), { shortcut: 'Ctrl+C' })}
-            {item('Paste at playhead', () => pasteClip(), { disabled: !timelineClipboard, shortcut: 'Ctrl+V' })}
+            {item('Paste at playhead', () => (timelineGroupClipboard?.length ? placeGroupCopies(timelineGroupClipboard, playheadPosition) : pasteClip()), { disabled: !timelineClipboard && !timelineGroupClipboard?.length, shortcut: 'Ctrl+V' })}
+            <div className="tl-menu__sep" />
+            {item('Clips ab hier auswählen (Spur)', () => selectClips(clipsFrom(clips, clip.start, clip.trackId), clip.id))}
+            {item('Clips ab hier auswählen (alle Spuren)', () => selectClips(clipsFrom(clips, clip.start).filter((id) => !lockedTrackIds.has(clips.find((entry) => entry.id === id)?.trackId ?? '')), clip.id))}
+            {item('Alle Clips dieser Spur', () => selectClips(clips.filter((entry) => entry.trackId === clip.trackId).map((entry) => entry.id), clip.id))}
+            {item('Alle Clips auswählen', () => selectClips(clips.filter((entry) => !lockedTrackIds.has(entry.trackId)).map((entry) => entry.id), clip.id), { shortcut: 'Ctrl+A' })}
             <div className="tl-menu__sep" />
             {onDeleteClip && item('Delete', () => onDeleteClip(), { danger: true, disabled: track(clip)?.isLocked, icon: <TrashIcon className="w-3.5 h-3.5" />, shortcut: 'Del' })}
             {onRippleDeleteClip && item('Ripple delete', () => onRippleDeleteClip(), { danger: true, disabled: track(clip)?.isLocked, shortcut: 'Shift+Del' })}

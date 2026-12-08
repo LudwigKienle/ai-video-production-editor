@@ -64,6 +64,7 @@ import {
     TitleMotionPreset,
 } from './types';
 import { useHistoryState } from './hooks/useHistoryState';
+import { setTimelineGestureListener } from './hooks/timelineGesture';
 import { selectAppHistoryDomain, type AppHistoryDomain } from './utils/appHistoryDomain';
 import Header from './components/Header';
 import PresenceBar from './components/PresenceBar';
@@ -971,7 +972,10 @@ function App() {
         canUndoTimelineClips,
         canRedoTimelineClips,
         resetTimelineClips,
+        batchTimelineClips,
     ] = useHistoryState<TimelineClip[]>([]);
+    // A drag/trim in the timeline is one undo step (see hooks/timelineGesture).
+    useEffect(() => setTimelineGestureListener(batchTimelineClips), [batchTimelineClips]);
     const [timelineTracks, setTimelineTracks] = useState<TimelineTrack[]>(INITIAL_TRACKS);
     const [sequenceMarkers, setSequenceMarkers] = useState<SequenceMarker[]>([]);
     /** Module data published to MCP and saved with the project (compositions, soundMix …). */
