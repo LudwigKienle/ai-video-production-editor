@@ -37,6 +37,9 @@ export type FalVideoCatalogEntry = {
   estimatedMs?: number;
 };
 
+/** HappyWan accepts any whole second from 2 to 45; offer a useful subset. */
+const HAPPY_WAN_DURATIONS = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45];
+
 export const FAL_VIDEO_CATALOG: FalVideoCatalogEntry[] = [
   {
     id: 'kling-v3-std-fal', label: 'Kling 3.0 Standard (FAL)', goodFor: 'Kling 3 with start + end frame and native audio at a lower price than Pro',
@@ -92,6 +95,20 @@ export const FAL_VIDEO_CATALOG: FalVideoCatalogEntry[] = [
     imageField: 'start_image_url', endField: 'end_image_url', aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4'], aspectOnlyForText: true,
     resolutions: ['480p', '720p', '1080p'], defaultResolution: '1080p', durations: [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30], defaultDuration: 5,
     audioField: { name: 'audio', kind: 'boolean' }, extra: { enable_prompt_expansion: false }, costPerSecond: 0.3, estimatedMs: 6 * 60 * 1000,
+  },
+  {
+    id: 'happy-wan-fal', label: 'HappyWan (FAL)', goodFor: 'Alibaba HappyWan: up to 45 s in one take with native audio and dialogue, start and/or end frame', badge: '🆕 45 s',
+    paths: { text: 'alibaba/happy-wan/text-to-video', image: 'alibaba/happy-wan/image-to-video' },
+    imageField: 'start_image_url', endField: 'end_image_url', aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], aspectOnlyForText: true,
+    resolutions: ['480p', '720p', '1080p'], defaultResolution: '1080p', durations: HAPPY_WAN_DURATIONS, defaultDuration: 5,
+    audioField: { name: 'audio', kind: 'boolean' }, costPerSecond: 0.2, estimatedMs: 6 * 60 * 1000,
+  },
+  {
+    id: 'happy-wan-prime-fal', label: 'HappyWan Prime (FAL)', goodFor: 'HappyWan top tier for final shots, up to 45 s with native audio', badge: '⭐ Quality',
+    paths: { text: 'alibaba/happy-wan/prime/text-to-video', image: 'alibaba/happy-wan/prime/image-to-video' },
+    imageField: 'start_image_url', endField: 'end_image_url', aspectRatios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], aspectOnlyForText: true,
+    resolutions: ['480p', '720p', '1080p'], defaultResolution: '1080p', durations: HAPPY_WAN_DURATIONS, defaultDuration: 5,
+    audioField: { name: 'audio', kind: 'boolean' }, costPerSecond: 0.3, estimatedMs: 8 * 60 * 1000,
   },
 ];
 

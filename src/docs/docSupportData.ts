@@ -568,6 +568,14 @@ export const DOCS_KNOWLEDGE_BASE: DocsChunk[] = [
       'Integrated video model families include: Veo 3.1 Fast, Veo 3.1 High Quality, Seedance 1.5 Pro, Seedance 2.0 image-to-video (FAL), Seedance 2.0 reference/omni-to-video (FAL), Kling 3.0 / v3 Pro image-to-video and text-to-video (FAL), Happy Horse 1.0 text-to-video and image-to-video (FAL), Grok Imagine Video (text), Grok Imagine Video image-to-video (FAL), Wan 2.2 I2V Fast, Wan 2.2 Animate Replace, Kling 2.6, Kling 2.5 Turbo Pro, Kling 2.6 Motion Control, Kling O3 Pro image-to-video (FAL), Creatify Aurora (FAL), LTX 2 Fast, and OmniHuman avatar video. Input rules customers should follow: text-to-video can run without frames, image-to-video needs a start image, reference-to-video needs references, motion-control needs both a start image and motion reference video, Aurora requires voiceover audio, and some models optionally support end frame guidance.',
   },
   {
+    id: 'video-model-happy-wan',
+    title: 'HappyWan on FAL and Higgsfield',
+    section: 'Video Workspace',
+    tags: ['happywan', 'happy wan', 'alibaba', 'wan', 'fal', 'higgsfield', 'text to video', 'image to video', 'native audio', '45 seconds', 'long take'],
+    content:
+      'HappyWan (Alibaba, December 2026) is available in Video Workspace and in Filming as one engine: no start frame runs text-to-video, a start frame (and optional end frame) runs image-to-video. It renders 2 to 45 seconds in one take with native audio and dialogue, at 480p, 720p or 1080p, in 21:9, 16:9, 4:3, 1:1, 3:4 or 9:16. It runs on fal.ai or on Higgsfield: Settings → Higgsfield → video provider decides (Auto uses fal when a fal key exists, otherwise Higgsfield). HappyWan Prime is the higher-quality tier and runs on fal.ai only. Use HappyWan for long continuous takes and dialogue scenes; describe the shot beat by beat for long durations.',
+  },
+  {
     id: 'video-model-happy-horse-fal',
     title: 'Happy Horse 1.0 on FAL',
     section: 'Video Workspace',

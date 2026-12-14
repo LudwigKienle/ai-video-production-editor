@@ -2,7 +2,10 @@ import { MediaItem } from '../types';
 import { getVideoDuration } from '../utils/helpers';
 import { recordUsage } from '../utils/usageTracker';
 import { startTask } from './taskCenter';
-import { getFalVideoCatalogEntry, pickCatalogAspect, pickCatalogDuration, type FalVideoCatalogEntry } from './falVideoCatalog';
+import { getFalVideoCatalogEntry } from './falVideoCatalog';
+import { DOP_ENTRY, HIGGSFIELD_VIDEO_PATHS, buildHiggsfieldVideoInput } from './higgsfieldVideoModels.ts';
+
+export { DOP_ENTRY, HIGGSFIELD_VIDEO_PATHS, buildHiggsfieldVideoInput, higgsfieldHostsVideoModel, type HiggsfieldVideoPaths } from './higgsfieldVideoModels.ts';
 
 /**
  * Higgsfield API (https://docs.higgsfield.ai) — an alternative host for the same
@@ -109,20 +112,6 @@ export const runHiggsfieldQueue = async (
   }
 };
 
-/** Higgsfield ids for the catalog entries that Higgsfield also hosts (console catalog; only some are in the public OpenAPI). */
-export const HIGGSFIELD_VIDEO_PATHS: Record<string, { text?: string; image?: string; verified?: boolean }> = {
-  'hailuo-2.3-fal': { text: 'minimax/hailuo-2.3/standard/text-to-video', image: 'minimax/hailuo-2.3/standard/image-to-video', verified: true },
-  'kling-v3-std-fal': { text: 'kling-video/v3.0/std/text-to-video', image: 'kling-video/v3.0/std/image-to-video' },
-  'kling-v3-4k-fal': { text: 'kling-video/v3.0/4k/text-to-video', image: 'kling-video/v3.0/4k/image-to-video' },
-  'minimax-h3-fal': { text: 'minimax/h3/text-to-video', image: 'minimax/h3/image-to-video' },
-  'ltx-2.5-pro-fal': { text: 'lightricks/ltx-2.5/text-to-video/pro', image: 'lightricks/ltx-2.5/image-to-video/pro' },
-  'wan-3.0-fal': { text: 'alibaba/wan-3.0/text-to-video', image: 'alibaba/wan-3.0/image-to-video' },
-  'wan-3.0-prime-fal': { text: 'alibaba/wan-3.0-prime/text-to-video', image: 'alibaba/wan-3.0-prime/image-to-video' },
-  'pixverse-v6-fal': { text: 'pixverse/v6/text-to-video', image: 'pixverse/v6/image-to-video' },
-  // Higgsfield-only
-  'higgsfield-dop-lite': { image: 'higgsfield-ai/dop/lite' },
-};
-
 export const HIGGSFIELD_IMAGE_MODELS: Array<{ id: string; label: string; path: string; goodFor: string; verified?: boolean; badge?: string }> = [
   { id: 'soul-standard-hf', label: 'Higgsfield Soul (Higgsfield)', path: 'higgsfield-ai/soul/standard', goodFor: 'Fashion / editorial realism, strong aesthetic presets', verified: true },
   { id: 'soul-2-hf', label: 'Higgsfield Soul 2 (Higgsfield)', path: 'higgsfield-ai/soul/v2/standard', goodFor: 'Soul 2: real skin, faces and real-material close-ups (text only)', verified: true },
@@ -130,20 +119,6 @@ export const HIGGSFIELD_IMAGE_MODELS: Array<{ id: string; label: string; path: s
 ];
 
 export const isHiggsfieldImageModel = (id: string | null | undefined) => HIGGSFIELD_IMAGE_MODELS.some((m) => m.id === id);
-export const higgsfieldHostsVideoModel = (id: string | null | undefined) => Boolean(id && HIGGSFIELD_VIDEO_PATHS[id]);
-
-const buildVideoInput = (entry: FalVideoCatalogEntry, prompt: string, opts: { imageUrl?: string; endImageUrl?: string; duration?: number; aspectRatio?: string; resolution?: string; audio?: boolean; negativePrompt?: string }) => {
-  const duration = pickCatalogDuration(entry, opts.duration);
-  const input: Record<string, unknown> = { prompt, ...(entry.extra || {}) };
-  if (opts.imageUrl) input[entry.imageField] = opts.imageUrl;
-  if (opts.imageUrl && entry.endField && opts.endImageUrl) input[entry.endField] = opts.endImageUrl;
-  if (!entry.aspectOnlyForText || !opts.imageUrl) input.aspect_ratio = pickCatalogAspect(entry, opts.aspectRatio);
-  if (entry.resolutions) input.resolution = opts.resolution && entry.resolutions.includes(opts.resolution) ? opts.resolution : entry.defaultResolution || entry.resolutions[0];
-  if (!entry.noDuration) input.duration = entry.durationAsString ? String(duration) : duration;
-  if (entry.audioField) input[entry.audioField.name] = entry.audioField.kind === 'onoff' ? (opts.audio === false ? 'off' : 'on') : opts.audio !== false;
-  if (entry.supportsNegativePrompt && opts.negativePrompt) input.negative_prompt = opts.negativePrompt;
-  return { input, duration };
-};
 
 export const generateVideoWithHiggsfield = async (
   modelId: string,
@@ -158,7 +133,7 @@ export const generateVideoWithHiggsfield = async (
   if (!path) throw new Error(`${entry.label} on Higgsfield needs ${hasImage ? 'a text-to-video' : 'an image-to-video'} endpoint.`);
   const imageUrl = hasImage ? await uploadToHiggsfield(opts!.image!) : undefined;
   const endImageUrl = hasImage && opts?.endImage?.base64 ? await uploadToHiggsfield(opts.endImage) : undefined;
-  const { input, duration } = buildVideoInput(entry, prompt, { ...opts, imageUrl, endImageUrl });
+  const { input, duration } = buildHiggsfieldVideoInput(modelId, prompt, { ...opts, imageUrl, endImageUrl });
   const state = await runHiggsfieldQueue(path, input, { label: `${entry.label.replace(/ \(FAL\)$/, '')} · Higgsfield`, estimatedMs: entry.estimatedMs });
   const videoUrl = state.video?.url;
   if (!videoUrl) throw new Error(`${entry.label} (Higgsfield) returned no video.`);
@@ -175,12 +150,6 @@ export const generateVideoWithHiggsfield = async (
     prompt,
     duration: resolvedDuration,
   };
-};
-
-/** Higgsfield's own camera-move model; not on fal, so it lives here rather than in the fal catalog. */
-export const DOP_ENTRY: FalVideoCatalogEntry = {
-  id: 'higgsfield-dop-lite', label: 'Higgsfield DoP Lite', goodFor: 'Cinematic camera moves from a single frame (Higgsfield\'s own model)',
-  paths: {}, imageField: 'image_url', aspectRatios: ['16:9', '9:16', '1:1'], aspectOnlyForText: true, durations: [5], defaultDuration: 5, noDuration: true, costPerSecond: 0.1,
 };
 
 export const generateImageWithHiggsfield = async (modelId: string, prompt: string, opts?: { aspectRatio?: string; resolution?: '720p' | '1080p' }): Promise<MediaItem> => {
