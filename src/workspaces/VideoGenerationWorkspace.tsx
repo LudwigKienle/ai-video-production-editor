@@ -112,6 +112,8 @@ type VideoModelId =
   | 'machgen-minimax-h3-turbo'
   | 'machgen-minimax-h3'
   | 'minimax-h3-fal'
+  | 'happy-wan-fal'
+  | 'happy-wan-prime-fal'
   | 'hailuo-2.3-fal'
   | 'machgen-ltx-23-pro'
   | 'machgen-vidu-q3-turbo'
@@ -177,6 +179,8 @@ const MODEL_OPTIONS: ModelOption[] = [
   { id: 'machgen-minimax-h3-turbo', label: 'MiniMax H3 Turbo (MachGen, fast, audio)', provider: 'MachGen', supportsImage: true, supportsEndFrame: true },
   { id: 'machgen-minimax-h3', label: 'MiniMax H3 (MachGen, audio)', provider: 'MachGen', supportsImage: true, supportsEndFrame: true },
   { id: 'minimax-h3-fal', label: 'MiniMax H3 (FAL)', provider: 'FAL', supportsImage: true, supportsEndFrame: true },
+  { id: 'happy-wan-fal', label: 'HappyWan', provider: 'FAL / Higgsfield', supportsImage: true, supportsEndFrame: true },
+  { id: 'happy-wan-prime-fal', label: 'HappyWan Prime', provider: 'FAL', supportsImage: true, supportsEndFrame: true },
   { id: 'hailuo-2.3-fal', label: 'MiniMax Hailuo 2.3 (FAL)', provider: 'FAL', supportsImage: true },
   { id: 'machgen-ltx-23-pro', label: 'LTX-2.3 Pro 1080p (MachGen, audio)', provider: 'MachGen', supportsImage: true, supportsEndFrame: true },
   { id: 'machgen-vidu-q3-turbo', label: 'Vidu Q3 Turbo (MachGen, audio)', provider: 'MachGen', supportsImage: true, supportsEndFrame: true },
@@ -273,6 +277,8 @@ const MODEL_ASPECT_RATIOS: Record<VideoModelId, AspectRatioOption[]> = {
   'machgen-minimax-h3-turbo': ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
   'machgen-minimax-h3': ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
   'minimax-h3-fal': ['16:9', '9:16', '1:1'],
+  'happy-wan-fal': ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
+  'happy-wan-prime-fal': ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
   'hailuo-2.3-fal': ['16:9'],
   'machgen-ltx-23-pro': ['16:9'],
   'machgen-vidu-q3-turbo': ['16:9', '9:16', '1:1', '4:3'],
@@ -326,6 +332,8 @@ const VIDEO_MODEL_PRICING: Partial<Record<VideoModelId, VideoModelPricing>> = {
   'machgen-minimax-h3-turbo': { provider: 'machgen', kind: 'video', model: 'MiniMax-H3-Turbo' },
   'machgen-minimax-h3': { provider: 'machgen', kind: 'video', model: 'MiniMax-H3' },
   'minimax-h3-fal': { provider: 'fal', kind: 'video', model: 'minimax/h3/image-to-video' },
+  'happy-wan-fal': { provider: 'fal', kind: 'video', model: 'alibaba/happy-wan/image-to-video' },
+  'happy-wan-prime-fal': { provider: 'fal', kind: 'video', model: 'alibaba/happy-wan/prime/image-to-video' },
   'hailuo-2.3-fal': { provider: 'fal', kind: 'video', model: 'fal-ai/minimax/hailuo-2.3/standard/image-to-video' },
   'machgen-ltx-23-pro': { provider: 'machgen', kind: 'video', model: 'LTX-2.3-Pro' },
   'machgen-vidu-q3-turbo': { provider: 'machgen', kind: 'video', model: 'Vidu-Q3-Turbo' },
@@ -370,6 +378,8 @@ const VIDEO_DURATION_OPTIONS: Record<VideoModelId, { supported: boolean; options
   'machgen-minimax-h3-turbo': { supported: true, options: MACHGEN_VIDEO_MODELS['MiniMax-H3-Turbo'].durations, fallback: MACHGEN_VIDEO_MODELS['MiniMax-H3-Turbo'].durations[0] },
   'machgen-minimax-h3': { supported: true, options: MACHGEN_VIDEO_MODELS['MiniMax-H3'].durations, fallback: MACHGEN_VIDEO_MODELS['MiniMax-H3'].durations[0] },
   'minimax-h3-fal': { supported: true, options: getFalVideoCatalogEntry('minimax-h3-fal')!.durations, fallback: 5 },
+  'happy-wan-fal': { supported: true, options: getFalVideoCatalogEntry('happy-wan-fal')!.durations, fallback: 5 },
+  'happy-wan-prime-fal': { supported: true, options: getFalVideoCatalogEntry('happy-wan-prime-fal')!.durations, fallback: 5 },
   'hailuo-2.3-fal': { supported: true, options: getFalVideoCatalogEntry('hailuo-2.3-fal')!.durations, fallback: 6 },
   'machgen-ltx-23-pro': { supported: true, options: MACHGEN_VIDEO_MODELS['LTX-2.3-Pro'].durations, fallback: MACHGEN_VIDEO_MODELS['LTX-2.3-Pro'].durations[0] },
   'machgen-vidu-q3-turbo': { supported: true, options: MACHGEN_VIDEO_MODELS['Vidu-Q3-Turbo'].durations, fallback: MACHGEN_VIDEO_MODELS['Vidu-Q3-Turbo'].durations[0] },
@@ -692,7 +702,7 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
       badges.push('Audio optional');
     }
     const machgenModel = MACHGEN_VIDEO_IDS[modelId];
-    if (modelId === 'happy-horse-t2v-fal' || modelId === 'happy-horse-i2v-fal' || modelId === 'flux-3-t2v-fal' || modelId === 'flux-3-i2v-fal' || (machgenModel && MACHGEN_VIDEO_MODELS[machgenModel].audio)) {
+    if (modelId === 'happy-horse-t2v-fal' || modelId === 'happy-horse-i2v-fal' || modelId === 'happy-wan-fal' || modelId === 'happy-wan-prime-fal' || modelId === 'flux-3-t2v-fal' || modelId === 'flux-3-i2v-fal' || (machgenModel && MACHGEN_VIDEO_MODELS[machgenModel].audio)) {
       badges.push('Native audio');
     }
     return badges;
@@ -707,6 +717,10 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
     }
     if (modelId === 'wan-22-5b-local' || modelId === 'ltx-23-local' || modelId === 'ltx-25-local') {
       return 'Runs on your GPU through ComfyUI (download it in Local AI first). Add a start frame for image-to-video, leave it empty for text-to-video. The first run loads the model and takes a while.';
+    }
+    if (modelId === 'happy-wan-fal' || modelId === 'happy-wan-prime-fal') {
+      const host = modelId === 'happy-wan-fal' ? ' Runs on fal.ai or Higgsfield (Settings → Higgsfield decides which).' : ' Runs on fal.ai.';
+      return `HappyWan renders 2–45 s in one take with native audio and dialogue. Prompt only for text-to-video; add a start frame (optional end frame) for image-to-video.${host}`;
     }
     if (modelId === 'minimax-h3-fal' || modelId === 'hailuo-2.3-fal') {
       return modelId === 'hailuo-2.3-fal'
@@ -1299,6 +1313,8 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
         }
         case 'minimax-h3-fal':
         case 'hailuo-2.3-fal':
+        case 'happy-wan-fal':
+        case 'happy-wan-prime-fal':
           // Catalog models (fal or Higgsfield); prompt expansion is off in the catalog entry.
           item = await generateCatalogVideo(resolvedModelId, shapedPrompt, {
             image: reference || undefined,
@@ -1803,7 +1819,9 @@ const VideoGenerationWorkspace: React.FC<VideoGenerationWorkspaceProps> = ({
                     <option value="grok-video">Grok Imagine Video</option>
                     <option value="grok-imagine-i2v-fal">Grok Imagine I2V (FAL)</option>
                   </optgroup>
-                  <optgroup label="FAL / Alibaba">
+                  <optgroup label="Alibaba (FAL / Higgsfield)">
+                    <option value="happy-wan-fal">HappyWan · bis 45 s (FAL / Higgsfield)</option>
+                    <option value="happy-wan-prime-fal">HappyWan Prime (FAL)</option>
                     <option value="happy-horse-t2v-fal">Happy Horse 1.0 T2V</option>
                     <option value="happy-horse-i2v-fal">Happy Horse 1.0 I2V</option>
                     <option value="wan-v27-t2v-fal">WAN 2.7 T2V</option>
