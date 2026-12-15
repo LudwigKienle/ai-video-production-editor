@@ -97,7 +97,7 @@ const addGeneratedModel = (ctx: StudioToolContext, media: { id: string; name: st
 const EXTRA_TOOLS: StudioTool[] = [
   {
     name: 'setdesign_generate_blockout',
-    description: `${PREFIX}build a 3D mesh from a reference image (location, prop) and place it in the set. engine: hunyuan3d-v3 (fast, clean, default), trellis-2 (hard-surface props), rodin-v2.5 (highest fidelity, PBR) via fal.ai, or rodin-replicate. Takes one to a few minutes. Requires confirm: true.`,
+    description: `${PREFIX}build a 3D mesh from a reference image (location, prop) and place it in the set. engine: hunyuan3d-v3 (fast, clean, default), trellis-2 (hard-surface props), rodin-v2.5 (highest fidelity, PBR), meshy-v7.5 (textured GLB) via fal.ai, or rodin-replicate. Takes one to a few minutes. Requires confirm: true.`,
     cost: 'paid',
     writes: true,
     parameters: {
@@ -105,7 +105,7 @@ const EXTRA_TOOLS: StudioTool[] = [
       properties: {
         imageUrl: { type: 'string', description: 'https:// or data: URL of the reference image.' },
         imagePath: { type: 'string', description: 'Local image path.' },
-        engine: { type: 'string', description: 'Generator.', enum: ['hunyuan3d-v3', 'trellis-2', 'rodin-v2.5', 'rodin-replicate'] },
+        engine: { type: 'string', description: 'Generator.', enum: ['hunyuan3d-v3', 'trellis-2', 'rodin-v2.5', 'meshy-v7.5', 'rodin-replicate'] },
         name: { type: 'string', description: 'Name for the mesh.' },
         prompt: { type: 'string', description: 'Optional text hint (Rodin).' },
         lowPoly: { type: 'boolean', description: 'Low-poly blockout (Hunyuan3D, default true).' },
@@ -132,8 +132,10 @@ const EXTRA_TOOLS: StudioTool[] = [
           ? await fal.generate3dWithFalTrellis2(base, { name })
           : engine === 'rodin-v2.5'
             ? await fal.generate3dWithFalRodinV25([base], { name, prompt: asString(args.prompt) })
-            : null;
-      if (!result) throw new Error('engine must be hunyuan3d-v3, trellis-2, rodin-v2.5 or rodin-replicate.');
+            : engine === 'meshy-v7.5'
+              ? await fal.generate3dWithFalMeshyV75(base, { name })
+              : null;
+      if (!result) throw new Error('engine must be hunyuan3d-v3, trellis-2, rodin-v2.5, meshy-v7.5 or rodin-replicate.');
       return { engine, mediaId: result.id, object: addGeneratedModel(ctx, result as never, result.meshUrl, name) };
     },
   },

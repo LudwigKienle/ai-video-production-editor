@@ -577,6 +577,7 @@ const DEFAULT_MODEL_RATES: CostRate[] = [
     { id: 'fal-hunyuan3d-v3', provider: 'fal', model: 'fal-ai/hunyuan3d-v3/image-to-3d', kind: 'edit', unitCost: withMargin(0.3), unitLabel: 'request', label: 'FAL Hunyuan3D v3 Image-to-3D' },
     { id: 'fal-trellis-2', provider: 'fal', model: 'fal-ai/trellis-2', kind: 'edit', unitCost: withMargin(0.1), unitLabel: 'request', label: 'FAL Trellis 2 Image-to-3D' },
     { id: 'fal-rodin-v25', provider: 'fal', model: 'fal-ai/hyper3d/rodin/v2.5', kind: 'edit', unitCost: withMargin(0.4), unitLabel: 'request', label: 'FAL Rodin 2.5 Image-to-3D' },
+    { id: 'fal-meshy-v75', provider: 'fal', model: 'meshy/v7.5/image-to-3d', kind: 'edit', unitCost: withMargin(1.2), unitLabel: 'request', label: 'FAL Meshy 7.5 Image-to-3D (2K textures)' },
     { id: 'runway-ruby', provider: 'runway', model: 'ruby', kind: 'edit', unitCost: withMargin(0.5), unitLabel: 'clip', label: 'Runway Ruby SDR to HDR' },
     { id: 'fal-kling-o3', provider: 'fal', model: 'fal-ai/kling-video/o3/pro/image-to-video', kind: 'video', unitCost: withMargin(0.28), unitLabel: 'second', label: 'FAL Kling O3 Pro I2V' },
     { id: 'fal-kling-o3-ref', provider: 'fal', model: 'fal-ai/kling-video/o3/pro/reference-to-video', kind: 'video', unitCost: withMargin(0.28), unitLabel: 'second', label: 'FAL Kling O3 Pro Reference-to-Video' },
@@ -6716,7 +6717,7 @@ function App() {
                     },
                     engine: {
                         type: Type.STRING,
-                        description: 'hunyuan3d-v3 (blockout from front/back/left/right views), rodin-v2.5 (blockout from up to 5 views), trellis-2 (blockout from the base image) or marble-views (explorable world). Omit to use the engine selected in the app.',
+                        description: 'hunyuan3d-v3 (blockout from front/back/left/right views), rodin-v2.5 (blockout from up to 5 views), trellis-2 or meshy-v7.5 (blockout from the base image), or marble-views (explorable world). Omit to use the engine selected in the app.',
                     },
                 },
             },

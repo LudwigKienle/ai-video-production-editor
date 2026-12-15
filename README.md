@@ -40,7 +40,7 @@ filmmakers and developers find it.
 | **One production loop** | Script → Director pass → Concept & casting → Storyboard → Filming → Review → Edit → Color → Deliver, with a Studio Agent that can run phases for you. |
 | **Best model per shot** | Pick a model, or choose **Auto** and let the studio route people to Nano Banana / GPT Image 2, creatures to Krea 2, environments to Seedream 5 Pro, typography to Ideogram, dialogue to Veo 3.1, performance to Kling v3, action and long takes to Seedance 2.5. |
 | **Real post tools** | DaVinci-style page bar (Media, Cut, Edit, Fusion, Color, Fairlight, Deliver), colour wheels baked into 3D LUTs, waveform and histogram scopes, a GPU effects engine (film emulation, optics, AI photorealizer, ACES 1.3) that looks the same in preview and export, a Photoshop-style photo editor with layer masks, speed ramps, render cache and proxies, offline auto-cut (silence, scenes, filler words). |
-| **3D previs** | Turn a reference image into a 3D blockout (Hunyuan3D v3, Trellis 2, Rodin 2.5), keyframe camera moves, render them as motion references for video generation. Scene maps flip into 3D with prefab houses, cameras, lights and characters. |
+| **3D previs** | Turn a reference image into a 3D blockout (Hunyuan3D v3, Trellis 2, Rodin 2.5, Meshy 7.5), keyframe camera moves, render them as motion references for video generation. Scene maps flip into 3D with prefab houses, cameras, lights and characters. |
 | **Boards and research** | PureRef/Miro-style infinite moodboard with sticky notes and connectors, a knowledge graph over your research sources, an Apple Photos-style library across projects. |
 | **Agent-driven** | Claude Code, Codex or Claude Desktop control the whole editor over MCP: timeline, cut, effects, colour, photo editor, sound, 3D and export, with screenshots of any page so the agent can check its own work. |
 | **Local and open** | GPL-3.0 core, projects are plain folders, keys stay on your machine. Plugins install straight from GitHub. |
@@ -203,7 +203,7 @@ Read the [First 10 minutes](docs/FIRST_10_MINUTES.md), the
 | Images | Seedream 5.5 / 5.0 Pro / 4.5, GPT Image 2.6 / 2 / 1.5, Soul 2, Nano Banana 2, Gemini 3 Pro, Imagen 4, FLUX.3 / FLUX.3 Klein, Krea 3, Krea 2 Large / Turbo, Ideogram 4, Flux 1.1 Pro / 2, FLUX.2 dev, HiDream O1, Qwen Image 2.1 / Max, WAN 2.7, Z-Image, Grok Imagine |
 | Video | Seedance 2.5 / 2.0 / 1.5, Veo 3.1, Kling v3 Pro / O3 / 2.6, MiniMax H3 / H3 Turbo, FLUX.3 Video, Vidu Q3 Turbo, WAN 2.7 / 2.2, LTX 2.3, PixVerse C1, Happy Horse, Creatify Aurora, Grok Imagine |
 | Local (your GPU) | FLUX.3 Klein, Qwen Image 2.1 / Turbo, Z-Image Turbo, FLUX.2 Klein 4B, Wan 2.2 5B, LTX-2.3, LTX-2.5 via ComfyUI; any model in Draw Things; LLMs via Ollama / LM Studio |
-| 3D | Hunyuan3D v3, Trellis 2, Rodin 2.5 / Gen-2, World Labs Marble worlds |
+| 3D | Hunyuan3D v3, Trellis 2, Rodin 2.5 / Gen-2, Meshy 7.5, World Labs Marble worlds |
 | Audio | ElevenLabs (v4), Sonauto, Sonilo, Gemini TTS, SAM Audio separation, Mirelo video-to-SFX, Dialog Pro and local mastering tools |
 | Post | GPU effects (Film Emulation, Optics Lab, AI Photorealizer, ACES 1.3), OpenFX host, Runway Ruby (SDR→HDR), LTX ACES HDR upscale, colour wheels + LUTs, Auto Cut |
 | Providers | fal.ai, Replicate, Google Gemini, BytePlus ModelArk, MachGen, xAI, ElevenLabs, Runway, LTX, World Labs, Brave Search, Unsplash, Supabase, Stripe; local: ComfyUI, Draw Things, Ollama, LM Studio |

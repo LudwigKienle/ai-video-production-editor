@@ -22,6 +22,7 @@ This document mirrors `api/usage/record.js` billing rates.
   - <https://fal.ai/models/fal-ai/qwen-image-max/edit>
   - <https://fal.ai/models/fal-ai/qwen-image-2.1> (Qwen Image 2.1: $0.02 per output megapixel, text-to-image and edit)
   - <https://fal.ai/models/xai/grok-imagine-video/image-to-video>
+  - <https://fal.ai/models/meshy/v7.5/image-to-3d> (Meshy 7.5 with 2K textures: $1.20 per request)
   - <https://fal.ai/krea-3> (Krea 3: $0.025 per megapixel, output plus references)
   - <https://fal.ai/flux-video-free> (FLUX.3 video: $0.17/s at 720p, $0.29/s at 1080p)
 - MachGen pricebook: <https://www.machgen.ai/pricing> (MiniMax H3 Turbo $0.02/s, $0.01/s promotion until Nov 1, 2026; FLUX.2 dev $0.004/MP; HiDream O1 $0.003/MP). MachGen runs on the user's own key and is never billed as hosted credits; these rates only feed the usage estimate.
@@ -64,6 +65,7 @@ Where direct provider list pricing was unavailable, conservative estimates are m
 | `fal:blackforestlabs/flux-3/text-to-video:video` | 0.290000 | 0.295800 | 0.000000 | 0.000000 |
 | `fal:krea/v3/edit:edit` | 0.200000 | 0.204000 | 0.000000 | 0.000000 |
 | `fal:krea/v3/text-to-image:image` | 0.100000 | 0.102000 | 0.000000 | 0.000000 |
+| `fal:meshy/v7.5/image-to-3d:edit` | 1.200000 | 1.224000 | 0.000000 | 0.000000 |
 | `fal:xai/grok-imagine-video/image-to-video:video` | 0.050000 | 0.051000 | 0.002000 | 0.002040 |
 | `gemini:gemini-2.5-flash-image:image` | 0.039000 | 0.039780 | 0.000000 | 0.000000 |
 | `gemini:gemini-2.5-flash-preview-tts:audio` | 0.020000 | 0.020400 | 0.000000 | 0.000000 |
