@@ -34,6 +34,8 @@ test('Meshy 7.5 submits a textured GLB request and reads both fal GLB output fie
           image_url: 'data:image/png;base64,AA==',
           should_texture: true,
           texture_resolution: '2k',
+          should_remesh: true,
+          target_polycount: 30000,
           target_formats: ['glb'],
         });
         return Response.json({ request_id: 'test-request', status: 'COMPLETED', response_url: resultUrl });

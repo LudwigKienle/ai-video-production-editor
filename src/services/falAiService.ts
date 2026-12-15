@@ -2796,6 +2796,9 @@ export const generate3dWithFalMeshyV75 = async (
         image_url: toDataUri(image),
         should_texture: true,
         texture_resolution: '2k',
+        // Without a remesh, Meshy 7.5 returns its full high-poly mesh, which is heavy for a set.
+        should_remesh: true,
+        target_polycount: 30000,
         target_formats: ['glb'],
     }, { pollIntervalMs: 5000, maxChecks: 240 });
     return finalizeFalMesh(output, 'meshy-v7.5', model, 'Meshy 7.5 image-to-3D', opts?.name || 'meshy_blockout');
