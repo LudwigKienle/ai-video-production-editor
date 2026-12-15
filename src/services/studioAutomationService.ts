@@ -243,7 +243,7 @@ export const STUDIO_AGENT_CAPABILITIES: StudioAgentCapability[] = [
     risk: 'medium',
     policy: 'safe_auto',
     description:
-      'Build a 3D blockout mesh (Hunyuan3D v3, Rodin 2.5, Trellis 2) or an explorable Marble world from an environment base image and its coverage angles.',
+      'Build a 3D blockout mesh (Hunyuan3D v3, Rodin 2.5, Trellis 2, Meshy 7.5) or an explorable Marble world from an environment base image and its coverage angles.',
     inputs: [
       {
         key: 'environmentName',
@@ -255,7 +255,7 @@ export const STUDIO_AGENT_CAPABILITIES: StudioAgentCapability[] = [
         key: 'engine',
         type: 'string',
         required: false,
-        description: 'hunyuan3d-v3, rodin-v2.5, trellis-2 or marble-views. Defaults to the engine selected in the Environments tab.',
+        description: 'hunyuan3d-v3, rodin-v2.5, trellis-2, meshy-v7.5 (base image only), or marble-views. Defaults to the engine selected in the Environments tab.',
       },
     ],
     expectedOutcome: 'Each environment has a blockout GLB or a Marble world that can be sent to Set Design.',
