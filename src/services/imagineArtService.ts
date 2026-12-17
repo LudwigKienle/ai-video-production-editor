@@ -104,6 +104,9 @@ export const runImagineArtGeneration = async (
         await sleep(retryAfter * 1000);
         continue;
       }
+      // A transient server error while polling should not kill a generation
+      // that is still running (and already paid for) upstream.
+      if (poll.status >= 500) continue;
       generation = await readEnvelope<ImagineArtGeneration>(poll, 'status');
     }
     if (generation.status !== 'completed') {
