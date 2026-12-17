@@ -9,6 +9,7 @@
 | fal.ai | API key | Most video models (Kling, Seedance, Wan, LTX, MiniMax, PixVerse, Grok, FLUX.3), GPT Image, Seedream, Krea 2 / 3, Ideogram, FLUX.3 |
 | MachGen | `MGA_<key_id>:<secret>` | MiniMax H3 Turbo and H3, LTX-2.3 Pro, Vidu Q3 Turbo, Wan 2.2 A14B (video); FLUX.2 dev, HiDream O1 (images) |
 | Higgsfield | `KEY_ID:KEY_SECRET` | Soul / Soul Cinema / DoP, and a **second host** for the shared vendor models |
+| ImagineArt | API key | ImagineArt 2.0 images, Frame 1.0 talking-avatar video |
 | Midjourney | your account via Jeff (browser agent) | Concept and storyboard images |
 | Claude Code / Codex | their own CLI login | Assistant agents |
 | Ollama / LM Studio | none (local) | Every text feature, when chosen in Local AI ([docs](local-ai.md)) |
@@ -65,6 +66,25 @@ Same queue pattern as fal (`POST /{model}` → `request_id` + `status_url`; poll
 `videoCatalogRouter.ts` picks the host: Settings → Higgsfield → *Video host* (Auto / fal.ai /
 Higgsfield). Auto prefers fal when a fal key exists. Higgsfield-only models (DoP, Soul) always go
 to Higgsfield.
+
+## ImagineArt (`src/services/imagineArtService.ts`)
+
+ImagineArt's own models behind the user's key (create one at
+[platform.imagine.art](https://platform.imagine.art); API docs at
+https://platform.imagine.art/docs):
+
+- **ImagineArt 2.0** (`imagineart-2.0`) for text-to-image, selectable in the
+  Images workspace. Aspect ratios: 1:1, 9:16, 16:9, 4:3, 3:4, 2:3, 3:2,
+  21:9, 4:5, 5:4. Listed at $0.045 per image.
+- **Frame 1.0** (`imagineart-frame-1.0`) turns one photo plus a voice clip
+  into a talking video (`generateFrameVideoWithImagineArt`). It needs public
+  image and audio URLs; `uploadToImagineArt` uploads a local file and returns
+  the asset URL. Listed at $0.035 per second.
+
+Generation is asynchronous: `POST /image/generate` or `/video/generate` with
+`{ model, input }`, then poll `GET /generations/{id}/status` (every 3s for
+images, 5s for video) until `data.status` is `completed` or `failed`. Output
+URLs are signed and valid for 166 hours, so download anything you keep.
 
 ## Gemini model names
 
