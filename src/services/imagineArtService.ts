@@ -63,9 +63,11 @@ export const uploadToImagineArt = async (file: { base64: string; mimeType: strin
   if (!put.ok) throw new Error(`ImagineArt upload failed (${put.status}).`);
   for (let attempt = 0; attempt < 30; attempt += 1) {
     await sleep(2000);
-    const statusResponse = await fetch(`${IMAGINEART_BASE_URL}/assets/files/${upload.id}/status`, {
+    const statusResponse = await fetch(`${IMAGINEART_BASE_URL}/assets/files/${encodeURIComponent(upload.id)}/status`, {
       headers: { Authorization: authHeader() },
-    });
+    }).catch(() => null);
+    // A dropped status read while processing is not a failed upload.
+    if (!statusResponse) continue;
     // The docs note the status can briefly answer 500 while processing.
     if (statusResponse.status >= 500) continue;
     const asset = await readEnvelope<{ status?: string }>(statusResponse, 'upload status');
@@ -96,9 +98,12 @@ export const runImagineArtGeneration = async (
     while (!isImagineArtTerminal(generation.status) && Date.now() < deadline) {
       task.update({ message: generation.status === 'processing' ? 'Rendering…' : 'Waiting in queue…' });
       await sleep(pollIntervalMs);
-      const poll = await fetch(`${IMAGINEART_BASE_URL}/generations/${generation.id}/status`, {
+      const poll = await fetch(`${IMAGINEART_BASE_URL}/generations/${encodeURIComponent(generation.id)}/status`, {
         headers: { Authorization: authHeader() },
-      });
+      }).catch(() => null);
+      // A dropped poll is not a failed generation: it is still running
+      // (and already paid for) upstream, so keep polling to the deadline.
+      if (!poll) continue;
       if (poll.status === 429) {
         const retryAfter = Number(poll.headers.get('Retry-After')) || 3;
         await sleep(retryAfter * 1000);
