@@ -78,3 +78,18 @@ renderer; `folderPath` gets `~` expanded. Edits go through the history stacks, s
 | `src/services/projectAgentTools.ts` | Project Space tools (pure merge logic is unit-tested) |
 | `src/App.tsx` | Publishes the tool registry while the app runs |
 | `src/components/StudioConnectPanel.tsx` | Settings → Claude & Codex |
+
+## Generate and import one image or clip from Pixel Router
+
+Open a saved desktop project and keep it active through the import. Set `PIXELROUTER_API_KEY` in the shell to a sandbox key. From the repository root with Node 22 or newer, run one command.
+
+```sh
+node examples/pixelrouter/import.mjs --type image --prompt "A paper boat on a blue lake"
+node examples/pixelrouter/import.mjs --type video --prompt "A paper boat drifts past reeds"
+```
+
+The script checks for the local media_import tool before it submits a prompt. It saves the file in the current directory and asks the editor to copy it into the active project's Pixel Router bin. Keep the file until you verify the import. If import fails, use the saved file instead of paying again. No timeline edits or transcription.
+
+Sandbox returns saved samples. For a real generation use a live key and append `--allow-live --max-usd 2` to allow up to $2 for that run. Pixel Router and its selected provider receive the prompt. The editor token stays on localhost. Check activity before retrying after a timeout.
+
+Run `node --test examples/pixelrouter/media.test.mjs` for offline checks.
