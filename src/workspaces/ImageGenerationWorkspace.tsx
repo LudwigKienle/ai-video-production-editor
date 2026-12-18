@@ -1,4 +1,5 @@
 import { generateImageWithHiggsfield } from '../services/higgsfieldService';
+import { generateImageWithImagineArt } from '../services/imagineArtService';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CostRate, MediaItem, RecentProject, ReferenceItem, ShotPrompt, DirectorTreatment, DirectorShot } from '../types';
 import type { UIMode } from '../config/uiModes';
@@ -140,6 +141,7 @@ type ImageModelId =
   | 'soul-2-hf'
   | 'soul-standard-hf'
   | 'soul-cinema-hf'
+  | 'imagineart-2-0'
   | 'seedream-v55-fal'
   | 'seedream-v55-fal-edit'
   | 'seedream-v5-pro-fal'
@@ -203,6 +205,7 @@ const MODEL_OPTIONS: Array<{ id: ImageModelId; label: string; provider: string; 
   { id: 'soul-2-hf', label: 'Soul 2 (Higgsfield)', provider: 'Higgsfield', goodFor: 'Fashion/editorial realism: real skin, faces and real-material close-ups. Text only, no reference images' },
   { id: 'soul-standard-hf', label: 'Soul (Higgsfield)', provider: 'Higgsfield', goodFor: 'The original Soul look with strong aesthetic presets' },
   { id: 'soul-cinema-hf', label: 'Soul Cinema (Higgsfield)', provider: 'Higgsfield', goodFor: 'Film-still look; best for locations and rooms' },
+  { id: 'imagineart-2-0', label: 'ImagineArt 2.0', provider: 'ImagineArt', goodFor: 'Photoreal stills from ImagineArt\'s own image model. Text only, no reference images' },
   { id: 'seedream-v55-fal', label: 'Seedream 5.5', provider: 'FAL / BytePlus', icon: logoSeedream, goodFor: 'ByteDance\'s newest: complex anatomy, creatures and giants, precise multi-turn edits, transparent PNG' },
   { id: 'seedream-v55-fal-edit', label: 'Seedream 5.5 Edit', provider: 'FAL / BytePlus', icon: logoSeedream, goodFor: 'Combines up to 10 references, each with its own job (shape, face, materials); keeps the rest intact' },
   { id: 'seedream-v5-pro-fal', label: 'Seedream 5.0 Pro (FAL)', provider: 'FAL', icon: logoSeedream, goodFor: 'Flagship ByteDance realism, dense layouts, and native text in 14 languages' },
@@ -274,6 +277,7 @@ const MODEL_ASPECT_RATIOS: Record<ImageModelId, AspectRatioOption[]> = {
   'soul-2-hf': ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'soul-standard-hf': ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'soul-cinema-hf': ['16:9', '9:16', '1:1', '4:3', '3:4'],
+  'imagineart-2-0': ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
   'seedream-v55-fal': ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'seedream-v55-fal-edit': ['16:9', '9:16', '1:1', '4:3', '3:4'],
   'seedream-v5-pro-fal': ['16:9', '9:16', '1:1', '4:3', '3:4'],
@@ -339,6 +343,7 @@ const MODEL_REFERENCE_LIMITS: Record<ImageModelId, number> = {
   'soul-2-hf': 0,
   'soul-standard-hf': 0,
   'soul-cinema-hf': 0,
+  'imagineart-2-0': 0,
   'seedream-v55-fal': 0,
   'seedream-v55-fal-edit': 10,
   'seedream-v5-pro-fal': 0,
@@ -409,6 +414,7 @@ const IMAGE_MODEL_PRICING: Partial<Record<ImageModelId, ImageModelPricing>> = {
   'soul-2-hf': { provider: 'higgsfield', kind: 'image', model: 'higgsfield-ai/soul/v2/standard' },
   'soul-standard-hf': { provider: 'higgsfield', kind: 'image', model: 'higgsfield-ai/soul/standard' },
   'soul-cinema-hf': { provider: 'higgsfield', kind: 'image', model: 'higgsfield-ai/soul/cinema' },
+  'imagineart-2-0': { provider: 'imagineart', kind: 'image', model: 'imagineart-2.0' },
   'seedream-v55-fal': { provider: 'fal', kind: 'image', model: 'bytedance/seedream/v5.5/text-to-image' },
   'seedream-v55-fal-edit': { provider: 'fal', kind: 'edit', model: 'bytedance/seedream/v5.5/edit' },
   'seedream-v5-pro-fal': { provider: 'fal', kind: 'image', model: 'bytedance/seedream/v5/pro/text-to-image' },
@@ -2818,6 +2824,9 @@ const ImageGenerationWorkspace: React.FC<ImageGenerationWorkspaceProps> = ({
         case 'soul-standard-hf':
         case 'soul-cinema-hf':
           item = await generateImageWithHiggsfield(modelId, shapedPrompt, { aspectRatio: effectiveAspectRatio, resolution: '1080p' });
+          break;
+        case 'imagineart-2-0':
+          item = await generateImageWithImagineArt(shapedPrompt, { aspectRatio: effectiveAspectRatio });
           break;
         case 'gpt-image-1-5':
           item = await generateImageWithGptImage15(shapedPrompt, effectiveAspectRatio as any, referenceImages);

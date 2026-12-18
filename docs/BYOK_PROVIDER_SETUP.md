@@ -11,7 +11,7 @@ This guide explains where and how to configure your API keys, how supported prov
 ### Option A: In the Application Settings (All Providers)
 1. Open the application (Desktop or Web).
 2. Go to **Settings → AI providers** in the sidebar.
-3. Paste your credentials into the corresponding provider fields (Gemini, FAL, Replicate, xAI, ElevenLabs, Runway, LTX, World Labs, Sonauto, Sonilo, MachGen, Higgsfield, Brave Search, Unsplash).
+3. Paste your credentials into the corresponding provider fields (Gemini, FAL, Replicate, xAI, ElevenLabs, Runway, LTX, World Labs, Sonauto, Sonilo, MachGen, Higgsfield, ImagineArt, Brave Search, Unsplash).
 4. Click **Save**.
 
 > **Where keys are stored:** Keys entered locally in the UI are stored exclusively in your browser/webview `localStorage` on your local device. When using direct BYOK keys, requests communicate directly with each provider without passing through any intermediary server. (In the web version configured with team keys, requests route through `/api/byok/proxy` as implemented in [`src/services/byokProxyClient.ts`](../src/services/byokProxyClient.ts)).
@@ -46,6 +46,7 @@ For a comprehensive matrix of supported models and features, see [`docs/model-pr
 | **Sonauto & Sonilo** | Provider consoles | Background music and soundtrack generation. |
 | **MachGen** | [machgen.ai](https://www.machgen.ai) | Fast open-weights video and image models (MiniMax H3 Turbo, LTX Pro, Wan). Key format: `MGA_<key_id>:<secret>`. |
 | **Higgsfield** | [console.higgsfield.ai](https://console.higgsfield.ai) | Soul Cinema, DoP, and secondary host for shared video vendor models. Key format: `KEY_ID:KEY_SECRET`. |
+| **ImagineArt** | [platform.imagine.art](https://platform.imagine.art) | ImagineArt 2.0 images and Frame 1.0 talking-avatar video. |
 | **Brave Search & Unsplash** | Developer portals | Web research and stock reference photography. |
 
 ### Keyless Local AI Options
