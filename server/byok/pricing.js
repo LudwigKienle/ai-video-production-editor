@@ -34,6 +34,7 @@ const MODEL_PROVIDER_RATES = {
   'machgen:HiDream-O1-Image:image': { unitCost: 0.003 },
   // FAL
   'fal:fal-ai/qwen-image-max/text-to-image:image': { unitCost: 0.075 },
+  'fal:meshy/v7.5/image-to-3d:edit': { unitCost: 1.2 }, // 2K textured GLB per request.
   'fal:fal-ai/qwen-image-max/edit:edit': { unitCost: 0.075 },
   'fal:fal-ai/qwen-image-2.1:image': { unitCost: 0.02 }, // Per output megapixel, rounded up.
   'fal:fal-ai/qwen-image-2.1/edit:edit': { unitCost: 0.02 }, // Per output megapixel, rounded up.

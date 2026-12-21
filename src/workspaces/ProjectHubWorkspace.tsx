@@ -52,7 +52,7 @@ import {
 import { generateSpeechWithElevenLabs, fetchElevenLabsVoices, ElevenLabsVoice } from '../services/elevenLabsService';
 import { generateImageWithZTurbo, generateImageWithZImage, generateImageWithFlux, generateImageWithFluxKlein, generateImageWithFlux2Turbo, generateImageWithSeedream, generateImageWithSeedreamReferences, generateImageWithWan27ImagePro, generateImageWithQwenImage, generateImageWithGptImage15, generateOpenPose, generateVideoWithSeedance, generateVideoWithWanI2V, generateVideoWithKling, generateVideoWithKlingMotionControl, generateVideoWithLtx, generateVideoWithLtx23Fast, generateVideoWithLtx23Pro, generateVideoWithLtxAudioToVideo, generateVideoWithPVideo, inpaintWithNanoBanana, inpaintWithFlux2Pro, inpaintWithZTurboInpaint, editImageWithQwen, editImageWithQwenMultiAngle, editImageWithFireRed, relightImageWithReplicate, generateImageWithNanoBananaPro, generateImageWithGemini3ProReplicateOnly } from '../services/replicateService';
 import { generateImageWithGrok, generateVideoWithGrok } from '../services/xaiService';
-import { editImageWithFalGptImage2, editImageWithFalNanoBanana2, editImageWithFalQwenMultiAngle, editImageWithFalGrokImagine, editImageWithFalWanV27Pro, generateImageWithFalGptImage2, generateImageWithFalGrokImagine, generateImageWithFalNanoBanana2, generateImageWithFalQwenImageMax, generateImageWithFalQwenImage21, editImageWithFalQwenImage21, generateImageWithFalSeedreamV5Lite, generateImageWithFalSeedreamV5Pro, editImageWithFalSeedreamV5Pro, generateImageWithFalKrea2, generateImageWithFalIdeogramV4, generateImageWithFalWanV27Pro, generateVideoWithFalKlingO3, generateVideoWithFalKlingV3Image, generateVideoWithFalKlingV3Text, generateVideoWithFalCreatifyAurora, generateVideoWithFalGrokImagineI2V, generateVideoWithFalPixverseC1Reference, generateVideoWithFalSeedanceImage, generateVideoWithFalSeedanceReference, generateVideoWithFalSeedance25Image, generateVideoWithFalSeedance25Reference, generateVideoWithFalSeedance25Text, generateVideoWithFalMinimaxH3Reference, type FalMinimaxH3AspectRatio, generateVideoWithFalWanV27Image, generateVideoWithFalWanV27Text, generateImageWithFalKrea3, editImageWithFalKrea3, generateImageWithFalFlux3, editImageWithFalFlux3, toFlux3Options, editImageWithFalGptImage25, generate3dWithFalHunyuan3dV3, generate3dWithFalRodinV25, generate3dWithFalTrellis2 } from '../services/falAiService';
+import { editImageWithFalGptImage2, editImageWithFalNanoBanana2, editImageWithFalQwenMultiAngle, editImageWithFalGrokImagine, editImageWithFalWanV27Pro, generateImageWithFalGptImage2, generateImageWithFalGrokImagine, generateImageWithFalNanoBanana2, generateImageWithFalQwenImageMax, generateImageWithFalQwenImage21, editImageWithFalQwenImage21, generateImageWithFalSeedreamV5Lite, generateImageWithFalSeedreamV5Pro, editImageWithFalSeedreamV5Pro, generateImageWithFalKrea2, generateImageWithFalIdeogramV4, generateImageWithFalWanV27Pro, generateVideoWithFalKlingO3, generateVideoWithFalKlingV3Image, generateVideoWithFalKlingV3Text, generateVideoWithFalCreatifyAurora, generateVideoWithFalGrokImagineI2V, generateVideoWithFalPixverseC1Reference, generateVideoWithFalSeedanceImage, generateVideoWithFalSeedanceReference, generateVideoWithFalSeedance25Image, generateVideoWithFalSeedance25Reference, generateVideoWithFalSeedance25Text, generateVideoWithFalMinimaxH3Reference, type FalMinimaxH3AspectRatio, generateVideoWithFalWanV27Image, generateVideoWithFalWanV27Text, generateImageWithFalKrea3, editImageWithFalKrea3, generateImageWithFalFlux3, editImageWithFalFlux3, toFlux3Options, editImageWithFalGptImage25, generate3dWithFalHunyuan3dV3, generate3dWithFalRodinV25, generate3dWithFalTrellis2, generate3dWithFalMeshyV75 } from '../services/falAiService';
 import { getMidjourneyConcurrency, generateImagesWithMidjourney, type MidjourneyReference } from '../services/midjourneyAgentService';
 import type { StyleReference, CharacterAgeVariant } from '../types';
 import { getLocalModel, runLocalModel, sizeForAspect } from '../services/localModelService';
@@ -379,11 +379,12 @@ const PROP_VIEW_PRESETS: AnglePresetSelection[] = [
 const LOCAL_COMFY_IMAGE_MODELS = new Set<string>(['flux-3-klein-local', 'qwen-image-21-local', 'qwen-image-21-turbo-local', 'z-image-turbo-local', 'flux-2-klein-4b-local']);
 const isLocalImageModel = (model: string) => model === 'draw-things' || LOCAL_COMFY_IMAGE_MODELS.has(model);
 
-type Environment3dEngine = 'hunyuan3d-v3' | 'rodin-v2.5' | 'trellis-2' | 'marble-views';
+type Environment3dEngine = 'hunyuan3d-v3' | 'rodin-v2.5' | 'trellis-2' | 'meshy-v7.5' | 'marble-views';
 const ENVIRONMENT_3D_ENGINES: Array<{ id: Environment3dEngine; label: string; short: string }> = [
     { id: 'hunyuan3d-v3', label: 'Blockout · Hunyuan3D v3 (front/back/left/right)', short: 'Hunyuan3D v3' },
     { id: 'rodin-v2.5', label: 'Blockout · Rodin 2.5 (up to 5 views)', short: 'Rodin 2.5' },
     { id: 'trellis-2', label: 'Blockout · Trellis 2 (base image)', short: 'Trellis 2' },
+    { id: 'meshy-v7.5', label: 'Blockout · Meshy 7.5 (base image)', short: 'Meshy 7.5' },
     { id: 'marble-views', label: 'World · Marble from views', short: 'Marble world' },
 ];
 const ENVIRONMENT_3D_STORAGE_KEY = 'environment_3d_engine_v1';
@@ -9412,7 +9413,9 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
         const name = reference.name?.trim() || 'Environment';
         const views = pickEnvironmentViews(reference);
         if (!views.front) throw new Error(`Add a base image for ${name} before building it in 3D.`);
-        const slots = (['front', 'right', 'back', 'left'] as EnvironmentViewSlot[]).filter((slot) => views[slot]);
+        const slots: EnvironmentViewSlot[] = engine === 'meshy-v7.5'
+            ? ['front']
+            : (['front', 'right', 'back', 'left'] as EnvironmentViewSlot[]).filter((slot) => views[slot]);
         const loaded = await Promise.all(slots.map(async (slot) => [slot, await getBase64FromUrl(views[slot]!)] as const));
         const images = Object.fromEntries(loaded) as Partial<Record<EnvironmentViewSlot, { base64: string; mimeType: string }>>;
         const viewNote = `${slots.length} view${slots.length === 1 ? '' : 's'} (${slots.join(', ')})`;
@@ -9441,7 +9444,9 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
                     name,
                     prompt: composeReferencePrompt(reference, { includeCamera: false }),
                 })
-                : await generate3dWithFalTrellis2(front, { name });
+                : engine === 'meshy-v7.5'
+                    ? await generate3dWithFalMeshyV75(front, { name })
+                    : await generate3dWithFalTrellis2(front, { name });
         setReferences(prev => prev.map(ref => ref.id === reference.id ? {
             ...ref,
             blockoutMeshUrl: result.meshUrl,
@@ -9449,7 +9454,7 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
             blockoutGeneratedAt: new Date().toISOString(),
         } : ref));
         setMediaItems(prev => [...prev, { ...result, name: `${name}_blockout_${engine}.glb` }]);
-        const usedViews = engine === 'trellis-2' ? 'the base image' : viewNote;
+        const usedViews = engine === 'trellis-2' || engine === 'meshy-v7.5' ? 'the base image' : viewNote;
         return `${name}: ${engineInfo.short} blockout built from ${usedViews}.`;
     };
 
@@ -9473,7 +9478,9 @@ const ProjectHubWorkspace: React.FC<ProjectHubWorkspaceProps> = ({
         const angleCount = reference.multiAngleMeta?.length || 0;
         onAskAssistant([
             `Use the Studio Agent to build the environment "${reference.name || 'Environment'}" in 3D.`,
-            angleCount > 0
+            engine.id === 'meshy-v7.5'
+                ? 'Use the base image only; no coverage angles are needed.'
+                : angleCount > 0
                 ? `It already has ${angleCount} coverage angles; regenerate them only if left, right or reverse views are missing (studioAgentGenerateEnvironmentAngles).`
                 : 'First generate its coverage angles (studioAgentGenerateEnvironmentAngles).',
             `Then build it with studioAgentBuildEnvironment3d using engine "${engine.id}" (${engine.short}), and tell me which views were used.`,

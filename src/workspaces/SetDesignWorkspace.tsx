@@ -71,6 +71,7 @@ import {
   generate3dWithFalHunyuan3dV3,
   generate3dWithFalTrellis2,
   generate3dWithFalRodinV25,
+  generate3dWithFalMeshyV75,
 } from '../services/falAiService';
 import type { SetDesignCameraKeyframe, SetDesignCameraPath } from '../types';
 import { CameraIcon, MagicWandIcon, TrashIcon, UploadIcon } from '../components/icons';
@@ -107,12 +108,13 @@ const MATERIAL_PRESET_PACK_ASSETS = getAssetPackItemsByType(BUILTIN_ASSET_PACKS,
 const DOWNLOADABLE_ASSET_PACKS = getDownloadableAssetPacks();
 const STARTER_HDRI_PACK = BUILTIN_ASSET_PACKS.find((pack) => pack.id === POLYHAVEN_STARTER_HDRI_PACK_ID) || BUILTIN_ASSET_PACKS[0];
 
-type BlockoutEngine = 'hunyuan3d-v3' | 'trellis-2' | 'rodin-v2.5' | 'rodin-replicate';
+type BlockoutEngine = 'hunyuan3d-v3' | 'trellis-2' | 'rodin-v2.5' | 'meshy-v7.5' | 'rodin-replicate';
 
 const BLOCKOUT_ENGINES: Array<{ id: BlockoutEngine; label: string; hint: string; provider: 'fal' | 'replicate' }> = [
   { id: 'hunyuan3d-v3', label: 'Hunyuan3D v3', hint: 'Fast, clean geometry. Best default for blockouts.', provider: 'fal' },
   { id: 'trellis-2', label: 'Trellis 2', hint: 'Microsoft research model, strong on hard-surface props.', provider: 'fal' },
   { id: 'rodin-v2.5', label: 'Rodin 2.5', hint: 'Highest fidelity, PBR textures, slower.', provider: 'fal' },
+  { id: 'meshy-v7.5', label: 'Meshy 7.5', hint: 'Textured GLB from a single reference image.', provider: 'fal' },
   { id: 'rodin-replicate', label: 'Rodin (Replicate)', hint: 'Legacy route via your Replicate key.', provider: 'replicate' },
 ];
 
@@ -1836,7 +1838,9 @@ const SetDesignWorkspace: React.FC<SetDesignWorkspaceProps> = ({
         ? await generate3dWithFalHunyuan3dV3(base, { name, lowPoly: blockoutLowPoly })
         : blockoutEngine === 'trellis-2'
           ? await generate3dWithFalTrellis2(base, { name })
-          : await generate3dWithFalRodinV25([base], { name, prompt: rodinPrompt.trim() || undefined });
+          : blockoutEngine === 'meshy-v7.5'
+            ? await generate3dWithFalMeshyV75(base, { name })
+            : await generate3dWithFalRodinV25([base], { name, prompt: rodinPrompt.trim() || undefined });
       onAddGeneratedMedia?.(result);
       handleAddAsset({
         id: buildId(),
