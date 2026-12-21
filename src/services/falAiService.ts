@@ -309,9 +309,6 @@ const runFalQueueInner = async (
 ) => {
     const token = getFalKeyOptional();
     const url = `https://queue.fal.run/${model}`;
-    const proxyHeaders = model === MODELS.MESHY_V75_IMAGE_TO_3D
-        ? { 'User-Agent': 'ai-video-production-editor' }
-        : undefined;
     const start = token
         ? (await (async () => {
             const response = await fetch(proxyFalUrl(url), {
@@ -334,7 +331,6 @@ const runFalQueueInner = async (
                 provider: 'fal',
                 url,
                 method: 'POST',
-                headers: proxyHeaders,
                 body: input,
                 usage: {
                     kind: inferFalKind(model),
@@ -393,7 +389,6 @@ const runFalQueueInner = async (
                 provider: 'fal',
                 url: statusUrl,
                 method: 'GET',
-                headers: proxyHeaders,
                 usage: {
                     kind: 'other',
                     model: `${model}/status`,
@@ -427,7 +422,6 @@ const runFalQueueInner = async (
             provider: 'fal',
             url: resultUrl,
             method: 'GET',
-            headers: proxyHeaders,
             usage: {
                 kind: 'other',
                 model: `${model}/result`,
