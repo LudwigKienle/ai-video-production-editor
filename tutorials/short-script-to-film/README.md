@@ -34,7 +34,7 @@ come from the local asset library (`~/Projekte/04_Bibliothek`) and are not commi
 ## Sources and licences
 
 - **Shots:** Seedance 2.0/2.5, Dreamina and OpenArt generations from the library (own work,
-  the generating services' subscription terms apply). Clips with UFA branding were left out.
+  the generating services' subscription terms apply).
 - **Music:** "Carrera Teaser Soundtrack" (Mixkit Stock Music Free License), cut in at 17 s so
   its drop lands on the reveal.
 - **Sound effects:** Mixkit Sound Effects Free License (impact, deep whoosh) and ElevenLabs
