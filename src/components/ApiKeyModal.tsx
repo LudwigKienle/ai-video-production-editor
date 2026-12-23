@@ -15,6 +15,7 @@ import { MACHGEN_API_KEY_STORAGE_KEY } from '../services/machgenService';
 import { SANDAI_API_KEY_STORAGE_KEY, WAVESPEED_API_KEY_STORAGE_KEY } from '../services/magi2Service';
 import { BYTEPLUS_API_KEY_STORAGE_KEY, getByteDanceProviderPreference, setByteDanceProviderPreference, type ByteDanceProviderPreference } from '../services/byteplusService';
 import { HIGGSFIELD_API_KEY_STORAGE_KEY, getVideoProviderPreference, setVideoProviderPreference, type VideoProviderPreference } from '../services/higgsfieldService';
+import { IMAGINEART_API_KEY_STORAGE_KEY } from '../services/imagineArtService';
 
 type AutosaveSettings = {
     enabled: boolean;
@@ -68,6 +69,8 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
     const [unsplashKey, setUnsplashKey] = useState('');
     const [higgsfieldKey, setHiggsfieldKey] = useState('');
     const [higgsfieldSaved, setHiggsfieldSaved] = useState(false);
+    const [imagineArtKey, setImagineArtKey] = useState('');
+    const [imagineArtSaved, setImagineArtSaved] = useState(false);
     const [byteplusKey, setByteplusKey] = useState('');
     const [byteplusSaved, setByteplusSaved] = useState(false);
     const [byteDanceProvider, setByteDanceProvider] = useState<ByteDanceProviderPreference>(() => getByteDanceProviderPreference());
@@ -168,6 +171,11 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
         if (storedHiggsfield) {
             setHiggsfieldKey(storedHiggsfield);
             setHiggsfieldSaved(true);
+        }
+        const storedImagineArt = localStorage.getItem(IMAGINEART_API_KEY_STORAGE_KEY);
+        if (storedImagineArt) {
+            setImagineArtKey(storedImagineArt);
+            setImagineArtSaved(true);
         }
         const storedByteplus = localStorage.getItem(BYTEPLUS_API_KEY_STORAGE_KEY);
         if (storedByteplus) {
@@ -355,6 +363,14 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
         }
         setVideoProviderPreference(videoProvider);
 
+        if (imagineArtKey.trim()) {
+            localStorage.setItem(IMAGINEART_API_KEY_STORAGE_KEY, imagineArtKey.trim());
+            setImagineArtSaved(true);
+        } else {
+            localStorage.removeItem(IMAGINEART_API_KEY_STORAGE_KEY);
+            setImagineArtSaved(false);
+        }
+
         if (byteplusKey.trim()) {
             localStorage.setItem(BYTEPLUS_API_KEY_STORAGE_KEY, byteplusKey.trim());
             setByteplusSaved(true);
@@ -458,6 +474,7 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
         { id: 'worldlabs', label: 'World Labs', value: worldLabsKey, setValue: setWorldLabsKey, saved: worldLabsSaved, setSaved: setWorldLabsSaved, placeholder: 'WLT-…', usedFor: '3D world generation (Marble).', href: 'https://platform.worldlabs.ai/', hrefLabel: 'platform.worldlabs.ai' },
         { id: 'brave', label: 'Brave Search', value: braveSearchKey, setValue: setBraveSearchKey, saved: braveSearchSaved, setSaved: setBraveSearchSaved, placeholder: 'BSA_…', usedFor: 'Web, news and image research for the Studio Agent.', href: 'https://api-dashboard.search.brave.com/', hrefLabel: 'api-dashboard.search.brave.com' },
         { id: 'higgsfield', label: 'Higgsfield', value: higgsfieldKey, setValue: setHiggsfieldKey, saved: higgsfieldSaved, setSaved: setHiggsfieldSaved, placeholder: 'KEY_ID:KEY_SECRET', usedFor: 'Soul / Soul Cinema / DoP, and a second host for Kling 3, MiniMax, Wan 3, LTX 2.5, PixVerse.', href: 'https://console.higgsfield.ai', hrefLabel: 'console.higgsfield.ai' },
+        { id: 'imagineart', label: 'ImagineArt', value: imagineArtKey, setValue: setImagineArtKey, saved: imagineArtSaved, setSaved: setImagineArtSaved, placeholder: 'ImagineArt API key', usedFor: 'ImagineArt 2.0 images and Frame 1.0 talking-avatar video.', href: 'https://platform.imagine.art', hrefLabel: 'platform.imagine.art' },
         { id: 'byteplus', label: 'BytePlus ModelArk', value: byteplusKey, setValue: setByteplusKey, saved: byteplusSaved, setSaved: setByteplusSaved, placeholder: 'ModelArk API key', usedFor: 'ByteDance\'s own API for Seedream 5.5 / 5.0 Pro and Seedance 2.5, including Seedance in 4K. Activate each model once in the ModelArk console.', href: 'https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey', hrefLabel: 'ai.byteplus.com' },
         { id: 'machgen', label: 'MachGen', value: machgenKey, setValue: setMachgenKey, saved: machgenSaved, setSaved: setMachgenSaved, placeholder: 'MGA_<key_id>:<secret>', usedFor: 'MiniMax H3 Turbo (fast, cheap video with audio), MiniMax H3, LTX-2.3 Pro, Vidu Q3 Turbo, Wan 2.2, FLUX.2 dev, HiDream O1.', href: 'https://www.machgen.ai/profile/api-keys', hrefLabel: 'machgen.ai' },
         { id: 'sandai', label: 'Sand AI (MAGI-2)', value: sandaiKey, setValue: setSandaiKey, saved: sandaiSaved, setSaved: setSandaiSaved, placeholder: 'Sand AI API key', usedFor: 'MAGI-2 video from the official API: 1080p, 4–30 s, start frame or a motion/clay reference video. $0.08 per second.', href: 'https://platform.sand.ai', hrefLabel: 'platform.sand.ai' },

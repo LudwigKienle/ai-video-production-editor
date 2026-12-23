@@ -2065,7 +2065,7 @@ export type ShotAnnotation = {
   updatedAt?: string;
 };
 
-export type UsageProvider = 'gemini' | 'replicate' | 'fal' | 'higgsfield' | 'byteplus' | 'ltx' | 'elevenlabs' | 'worldlabs' | 'xai' | 'sonauto' | 'sonilo' | 'local' | 'runway' | 'machgen' | 'sandai' | 'wavespeed';
+export type UsageProvider = 'gemini' | 'replicate' | 'fal' | 'higgsfield' | 'byteplus' | 'ltx' | 'elevenlabs' | 'worldlabs' | 'xai' | 'sonauto' | 'sonilo' | 'local' | 'runway' | 'machgen' | 'sandai' | 'wavespeed' | 'imagineart';
 export type UsageKind = 'image' | 'video' | 'audio' | 'edit' | 'analysis' | '3d-world' | 'other';
 export type UsageUnit = 'image' | 'second' | 'minute' | 'request' | 'clip' | 'stem';
 
